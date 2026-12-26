@@ -5,8 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Tchatche, l'anglais en parlant</title>
 <meta name="description" content="Apprends l'anglais en discutant par message ou au téléphone avec une IA open source.">
-<meta name="theme-color" content="#F2F5FB" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0F1528" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F2F5FB">
+<script>
+(function () {
+  var t = 'auto';
+  try { t = (JSON.parse(localStorage.getItem('tchatche.v1')) || {}).theme || 'auto'; } catch (e) {}
+  var dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name=theme-color]').content = dark ? '#0F1528' : '#F2F5FB';
+})();
+</script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Tchatche">
 <link rel="manifest" href="manifest.webmanifest">

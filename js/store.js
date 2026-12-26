@@ -2,6 +2,7 @@ import { MISSIONS } from './content.js';
 
 const KEY = 'tchatche.v1';
 const blank = () => ({
+  theme: 'auto',
   user: { name: '', level: 'moyen', ready: false },
   ai: { mode: 'none', key: '', model: '' },
   voice: { out: 'device', rate: 0.95, handsFree: true, subtitles: true },

@@ -40,11 +40,27 @@ async function turn(c, voice) {
   return { ...r, won };
 }
 
+/* Thème */
+const night = matchMedia('(prefers-color-scheme: dark)');
+const isDark = () => { const t = S.get().theme; return t === 'dark' || (t !== 'light' && night.matches); };
+function paintTheme() {
+  const d = isDark();
+  document.documentElement.dataset.theme = d ? 'dark' : 'light';
+  $('meta[name=theme-color]').content = d ? '#0F1528' : '#F2F5FB';
+  const b = $('#theme');
+  if (b) { b.innerHTML = icon(d ? 'light' : 'dark'); b.setAttribute('aria-label', d ? 'Passer en mode clair' : 'Passer en mode sombre'); }
+}
+night.addEventListener('change', paintTheme);
+document.addEventListener('click', e => {
+  if (!e.target.closest('#theme')) return;
+  S.get().theme = isDark() ? 'light' : 'dark'; S.save(); paintTheme();
+});
+
 /* Pages */
 const tabs = cur => `<nav class="tabs" aria-label="Menu">${[['today', 'sun', 'Aujourd\'hui'], ['friends', 'talk', 'Parler'], ['program', 'path', 'Programme'], ['notebook', 'book', 'Carnet']]
   .map(([h, i, t]) => `<a href="#${h}" ${cur === h ? 'aria-current="page"' : ''}>${icon(i)}${t}</a>`).join('')}</nav>`;
 const page = (cur, html) => { app.innerHTML = `<main class="page">${html}</main>${cur ? tabs(cur) : ''}`; };
-const head = (title, back) => `<header class="top">${back ? `<a class="icon" href="#${back}" aria-label="Retour">${icon('back')}</a>` : ''}<h1>${title}</h1>${back ? '' : `<a class="icon" href="#settings" aria-label="Réglages">${icon('gear')}</a>`}</header>`;
+const head = (title, back) => `<header class="top">${back ? `<a class="icon" href="#${back}" aria-label="Retour">${icon('back')}</a>` : ''}<h1>${title}</h1>${back ? '' : `<button class="icon" id="theme" aria-label="${isDark() ? 'Passer en mode clair' : 'Passer en mode sombre'}">${icon(isDark() ? 'light' : 'dark')}</button><a class="icon" href="#settings" aria-label="Réglages">${icon('gear')}</a>`}</header>`;
 const speakBtn = (text, who = 'june') => `<button class="icon" data-say="${esc(text)}" data-who="${who}" aria-label="Écouter : ${esc(text)}">${icon('ear')}</button>`;
 
 const views = {
@@ -365,6 +381,7 @@ const views = {
     const opt = (name, val, cur, b, p) => `<label class="opt"><input type="radio" name="${name}" value="${val}" ${val === cur ? 'checked' : ''}><span><b>${b}</b><span>${p}</span></span></label>`;
     page('', `${head('Réglages', 'today')}
       <section><label class="field"><span>Ton prénom</span><input type="text" id="nm" value="${esc(s.user.name)}" autocomplete="given-name"></label></section>
+      <section><fieldset class="themes"><legend>Affichage</legend>${[['auto', 'Auto'], ['light', 'Clair'], ['dark', 'Sombre']].map(([k, n]) => `<label>${icon(k)}${n}<input class="sr" type="radio" name="th" value="${k}" ${k === s.theme ? 'checked' : ''}></label>`).join('')}</fieldset><p class="soft small" style="margin-top:8px">Auto suit le réglage de ton téléphone.</p></section>
       <section><fieldset><legend>Ton niveau</legend>${Object.entries(LEVELS).map(([k, l]) => opt('lv', k, s.user.level, l.name, l.hint)).join('')}</fieldset></section>
       <section class="sect"><h2>IA</h2><p>${s.ai.mode === 'groq' ? 'Branchée sur Groq.' : s.ai.mode === 'local' ? `IA locale (${AI.LOCAL_MODEL}).` : 'Pas encore branchée.'}</p><div id="md"></div><a class="btn alt" href="#connect">${s.ai.mode === 'none' ? 'Brancher l\'IA' : 'Changer'}</a></section>
       <section class="sect"><fieldset><legend>Voix de tes amis</legend>${opt('vo', 'device', v.out, 'Voix de l\'appareil', 'Immédiate. La qualité dépend de ton téléphone.')}${opt('vo', 'kokoro', v.out, 'Kokoro', 'Open source, une voix par personnage. Environ 90 Mo à télécharger, lente sur un petit téléphone.')}</fieldset>
@@ -376,6 +393,7 @@ const views = {
         <div class="actions two"><button class="btn alt" id="ex">Exporter</button><button class="btn alt" id="im">Importer</button></div><input type="file" id="fl" accept="application/json,.json" hidden>
         <button class="link" id="rs">Tout effacer</button></section>`);
     $('#nm').onchange = e => { s.user.name = e.target.value.trim().slice(0, 30); S.save(); };
+    $$('[name=th]').forEach(r => r.onchange = () => { s.theme = r.value; S.save(); paintTheme(); });
     $$('[name=lv]').forEach(r => r.onchange = () => { s.user.level = r.value; S.save(); });
     $('#rt').onchange = e => { v.rate = +e.target.value; S.save(); };
     $('#hf').onchange = e => { v.handsFree = e.target.checked; S.save(); };
@@ -393,9 +411,9 @@ const views = {
       a.download = `tchatche-${S.dayKey()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     };
     $('#im').onclick = () => $('#fl').click();
-    $('#fl').onchange = async e => { try { S.importData(await e.target.files[0].text()); toast('Données importées'); views.settings(); } catch { toast('Ce fichier n\'est pas un export Tchatche.'); } };
+    $('#fl').onchange = async e => { try { S.importData(await e.target.files[0].text()); toast('Données importées'); paintTheme(); views.settings(); } catch { toast('Ce fichier n\'est pas un export Tchatche.'); } };
     let sure = false;
-    $('#rs').onclick = e => { if (!sure) { sure = true; e.target.textContent = 'Appuie encore pour tout effacer, sans retour possible'; return; } S.reset(); go('welcome'); };
+    $('#rs').onclick = e => { if (!sure) { sure = true; e.target.textContent = 'Appuie encore pour tout effacer, sans retour possible'; return; } S.reset(); paintTheme(); go('welcome'); };
     if (s.ai.mode === 'groq') AI.checkKey(s.ai.key).then(list => {
       const box = $('#md'); if (!box) return;
       box.innerHTML = `<label class="field"><span>Modèle</span><select id="ml">${[...new Set([s.ai.model, ...list])].filter(Boolean).map(x => `<option ${x === s.ai.model ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`;

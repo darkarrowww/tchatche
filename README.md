@@ -1,6 +1,6 @@
 # Tchatche
 
-Apprendre l'anglais en parlant : par message ou au téléphone, avec quatre personnages joués par une IA open source.
+Apprendre l'anglais en parlant : par message ou au téléphone, avec des personnages inventés joués par une IA open source.
 
 **Ouvrir l'appli : https://darkarrowww.github.io/tchatche/**
 
@@ -8,7 +8,7 @@ Apprendre l'anglais en parlant : par message ou au téléphone, avec quatre pers
 
 - Une séance par jour : réviser, écrire, appeler.
 - 24 missions en 6 chapitres, avec 3 objectifs à réussir dans chacune.
-- Discussion libre avec Maya, Dex, June et Arthur.
+- Discussion libre avec Maya, Dex, June, Arthur et Kemi.
 - Tes fautes sont surlignées dans tes messages, avec la bonne version et une explication en français.
 - Un carnet d'expressions à répétition espacée.
 

@@ -20,22 +20,7 @@ const P = {
 };
 export const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
 
-const HAIR = {
-  bun: { back: '<circle cx="50" cy="15" r="11"/><path d="M25 48a25 27 0 0 1 50 0v8H25z"/>', front: '<path d="M27 45c4-15 14-19 23-19s19 4 23 19c-9-3-15-7-19-12-6 7-15 11-27 12z"/>' },
-  cap: { back: '<path d="M28 42h44v10H28z"/>', front: '', cap: true },
-  bob: { back: '<path d="M22 70V46a28 29 0 0 1 56 0v24z"/>', front: '<path d="M27 47c1-15 11-22 23-22s22 7 23 22c-7-1-12-4-14-9-7 6-18 9-32 9z"/>' },
-  short: { back: '<path d="M27 50V42a23 21 0 0 1 46 0v8z"/>', front: '<path d="M28 43c2-12 11-18 22-18s20 6 22 18c-8-6-14-7-22-7s-14 1-22 7z"/>' }
-};
-export function avatar(id) {
-  const { look: k, name } = FRIENDS[id], h = HAIR[k.style];
-  return `<span class="av"><svg viewBox="0 0 100 100" role="img" aria-label="${name}">
-  <rect width="100" height="100" fill="${k.bg}"/><g fill="${k.hair}">${h.back}</g>
-  <path d="M14 100c0-18 16-25 36-25s36 7 36 25z" fill="${k.top}"/><path d="M42 64h16v13a8 8 0 0 1-16 0z" fill="${k.skin}"/>
-  <rect x="29" y="28" width="42" height="44" rx="20" fill="${k.skin}"/><g fill="${k.hair}">${h.front}</g>
-  ${h.cap ? `<path d="M27 40a23 20 0 0 1 46 0z" fill="${k.top}"/><path d="M46 36h32a4 4 0 0 1 0 8H46z" fill="${k.top}"/>` : ''}
-  <g fill="#1B1720"><circle cx="42" cy="51" r="2.600"/><circle cx="58" cy="51" r="2.600"/></g>
-  <path d="M43 60q7 6 14 0" fill="none" stroke="#1B1720" stroke-width="2.400" stroke-linecap="round"/></svg></span>`;
-}
+export const avatar = id => `<span class="av"><img src="img/${id}.webp" alt="${FRIENDS[id].name}" width="384" height="384" decoding="async"></span>`;
 
 let t;
 export function toast(msg) {

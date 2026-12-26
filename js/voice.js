@@ -1,93 +1,91 @@
 import { get } from './store.js';
 import { FRIENDS } from './content.js';
-import { transcribe as groqSTT, speech as groqTTS, AIError } from './ai.js';
+import { transcribe as groqSTT, AIError } from './ai.js';
 import { clipFor } from './clips.js';
 
-/* Moteurs locaux */
-let worker, seq = 0;
-const waiting = new Map();
-const watchers = new Set();
-function ask(op, data = {}) {
+/* ---------- Contexte audio ---------- */
+let ctx = null, live = 0;
+/* Ne changer le type que s'il est différent : le réécrire coupe le son en cours sur iPhone. */
+const session = type => { try { if (navigator.audioSession && navigator.audioSession.type !== type) navigator.audioSession.type = type; } catch { /* Safari seulement */ } };
+const Ctx = window.AudioContext || window.webkitAudioContext;
+/** À appeler pendant un appui. */
+export function unlock() {
+  session(live ? 'play-and-record' : 'playback');
+  if (!ctx || ctx.state === 'closed') ctx = new Ctx();
+  if (ctx.state !== 'running') ctx.resume().catch(() => {});
+  return ctx;
+}
+async function awake(c, ms = 600) {
+  if (c.state !== 'running') await Promise.race([c.resume().catch(() => {}), new Promise(r => setTimeout(r, ms))]);
+  return c.state === 'running';
+}
+/* Une appli iPhone qui revient au premier plan garde parfois un contexte muet : on repart d'un neuf. */
+document.addEventListener('visibilitychange', () => { if (document.hidden && !live && ctx) { hush(); ctx.close().catch(() => {}); ctx = null; } });
+
+/* ---------- File de lecture sans trou ---------- */
+class Queue {
+  constructor(c) { this.c = c; this.at = 0; this.nodes = new Set(); this.closed = false; this.done = new Promise(r => { this.finish = r; }); this.out = c.createGain(); this.out.connect(c.destination); }
+  push(buffer, rate = 1) {
+    if (this.dead) return;
+    const n = this.c.createBufferSource(); n.buffer = buffer; n.playbackRate.value = rate; n.connect(this.out);
+    this.at = Math.max(this.at, this.c.currentTime + 0.03);
+    n.start(this.at); this.at += buffer.duration / rate + 0.09;
+    this.nodes.add(n);
+    n.onended = () => { this.nodes.delete(n); if (this.closed && !this.nodes.size) this.finish(); };
+  }
+  end() { this.closed = true; if (!this.nodes.size) this.finish(); return this.done; }
+  stop() {
+    if (this.dead) return; this.dead = true;
+    const t = this.c.currentTime;
+    this.out.gain.setValueAtTime(1, t); this.out.gain.linearRampToValueAtTime(0, t + 0.04);
+    this.nodes.forEach(n => { try { n.stop(t + 0.05); } catch { /* déjà fini */ } });
+    this.finish();
+  }
+}
+
+/* ---------- Voix Piper ---------- */
+let worker = null, seq = 0;
+const waiting = new Map(), watchers = new Set(), ready = new Set(), loading = {};
+function ask(data) {
   if (!worker) {
-    worker = new Worker(new URL('./voice-worker.js', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./tts-worker.js', import.meta.url), { type: 'module' });
     worker.onmessage = ({ data: d }) => {
       if ('progress' in d) return watchers.forEach(f => f(d));
       const p = waiting.get(d.id); waiting.delete(d.id);
-      if (p) d.error ? p.no(new AIError('voice', 'La voix locale n\'a pas pu se charger. Vérifie ta connexion.')) : p.ok(d);
+      if (p) d.error ? p.no(new AIError('voice', d.error)) : p.ok(d);
     };
-    worker.onerror = () => {
-      waiting.forEach(p => p.no(new AIError('voice', 'La voix locale ne marche pas sur ce navigateur.')));
-      waiting.clear(); worker = null;
-    };
+    worker.onerror = () => { waiting.forEach(p => p.no(new AIError('voice', 'La voix ne se charge pas.'))); waiting.clear(); worker = null; ready.clear(); };
   }
-  return new Promise((ok, no) => { const id = ++seq; waiting.set(id, { ok, no }); worker.postMessage({ id, op, ...data }); });
+  const id = ++seq;
+  const job = new Promise((ok, no) => waiting.set(id, { ok, no }));
+  job.id = id; worker.postMessage({ ...data, id });
+  return job;
 }
-export async function preload(kind, onProgress) {
-  const f = d => d.kind === kind && onProgress(d.progress);
+const accentOf = friend => (FRIENDS[friend] || FRIENDS.june).accentVoice;
+export const voiceReady = friend => ready.has(accentOf(friend));
+/** Télécharge la voix une seule fois. onProgress reçoit 0 à 1. */
+export async function loadVoice(friend, onProgress) {
+  const accent = accentOf(friend), f = d => d.accent === accent && onProgress?.(d.progress);
   watchers.add(f);
-  try { await ask(kind === 'tts' ? 'loadTTS' : 'loadSTT'); } finally { watchers.delete(f); }
+  try { await (loading[accent] ??= ask({ op: 'load', accent }).catch(e => { delete loading[accent]; throw e; })); ready.add(accent); }
+  finally { watchers.delete(f); }
 }
-
-/* Audio partagé, débloqué par un geste (obligatoire sur iPhone) */
-let ctx;
-const session = type => { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch { /* Safari seulement */ } };
-export function unlock() {
-  ctx ??= new (window.AudioContext || window.webkitAudioContext)();
-  if (ctx.state !== 'running') ctx.resume();
-  return ctx;
-}
-/* Tout le son passe par un seul lecteur <audio>. L'iPhone le lit comme de la musique,
-   et une fois lancé par un geste il accepte les phrases suivantes. */
-const player = new Audio();
-player.preload = 'auto';
-const SILENCE = 'data:audio/wav;base64,UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YRAAAACAgICAgICAgICAgICAgICA';
-/** À appeler pendant un appui, quand le son ne sera prêt que plus tard. */
-export function prime() {
-  session(live ? 'play-and-record' : 'playback');
-  player.src = SILENCE;
-  player.play().catch(() => {});
-  if (get().voice.out === 'device' && 'speechSynthesis' in window) {
-    const u = new SpeechSynthesisUtterance('hi'); u.volume = 0; u.rate = 2; u.lang = 'en-US';
-    speechSynthesis.speak(u);
+const made = new Map();
+/** Texte → son. Les dernières phrases restent en mémoire, donc réécouter est immédiat. */
+function synth(text, friend) {
+  const f = FRIENDS[friend] || FRIENDS.june, speed = get().voice.rate / 0.95, key = [friend, speed, text].join('|');
+  let job = made.get(key);
+  if (!job) {
+    const raw = ask({ op: 'say', accent: f.accentVoice, sid: f.sid, text, speed });
+    job = raw.then(({ pcm, rate }) => { const b = new AudioBuffer({ length: pcm.length, numberOfChannels: 1, sampleRate: rate }); b.copyToChannel(pcm, 0); return b; });
+    job.id = raw.id; job.catch(() => made.delete(key));
+    made.set(key, job);
+    if (made.size > 40) made.delete(made.keys().next().value);
   }
+  return job;
 }
-/** Lit un fichier jusqu'au bout. Rejette si le téléphone refuse ou si la lecture n'avance pas. */
-function playUrl(url, rate = 1) {
-  return new Promise((ok, no) => {
-    let over = false;
-    const finish = err => {
-      if (over) return; over = true;
-      clearInterval(watch); player.onended = player.onerror = null;
-      err ? no(err) : ok();
-    };
-    const t0 = Date.now(); let last = 0, moved = t0;
-    const watch = setInterval(() => {
-      if (player.currentTime !== last) { last = player.currentTime; moved = Date.now(); }
-      if (Date.now() - moved > 6000) { player.pause(); finish(new AIError('voice', 'Le son reste bloqué.')); }
-    }, 250);
-    player.onended = () => finish();
-    player.onerror = () => finish(new AIError('voice', 'Le fichier audio ne se charge pas.'));
-    current = () => { player.pause(); finish(); };
-    player.src = url;
-    player.playbackRate = player.defaultPlaybackRate = rate;
-    player.play().catch(e => { if (e.name !== 'AbortError') finish(new AIError('voice', 'Le téléphone a bloqué le son. Appuie encore une fois.')); });
-  });
-}
-async function playBlob(blob, rate) {
-  const url = URL.createObjectURL(blob);
-  try { await playUrl(url, rate); } finally { URL.revokeObjectURL(url); }
-}
-function wav(samples, rate) {
-  const b = new DataView(new ArrayBuffer(44 + samples.length * 2));
-  const w = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
-  w(0, 'RIFF'); b.setUint32(4, 36 + samples.length * 2, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true);
-  b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, rate, true); b.setUint32(28, rate * 2, true);
-  b.setUint16(32, 2, true); b.setUint16(34, 16, true); w(36, 'data'); b.setUint32(40, samples.length * 2, true);
-  samples.forEach((x, i) => b.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x)) * 32767, true));
-  return new Blob([b], { type: 'audio/wav' });
-}
+const drop = jobs => { const ids = jobs.map(j => j.id).filter(id => waiting.has(id)); if (ids.length) worker?.postMessage({ op: 'drop', ids }); };
 
-/* Parler */
 const FEMALE = /female|samantha|kate|serena|martha|stephanie|karen|moira|susan|hazel|zira|aria|jenny|libby|sonia|allison|ava|joelle|nicky/i;
 const MALE = /\bmale\b|daniel|arthur|oliver|george|ryan|thomas|david|mark|guy|alex|aaron|fred|evan|nathan|tom\b|gordon|rishi/i;
 function pickVoice(f) {
@@ -98,67 +96,92 @@ function pickVoice(f) {
     + (/enhanced|premium|natural|google/i.test(v.name) ? 1 : 0);
   return all.sort((a, b) => score(b) - score(a))[0];
 }
+const SPOKEN = { ngl: 'not gonna lie', rn: 'right now', fr: 'for real', idk: "I don't know", tbh: 'to be honest', omg: 'oh my god', wyd: 'what you doing', imo: 'in my opinion', btw: 'by the way', lol: '', lmao: '' };
+const clean = t => t.replace(/\b(ngl|rn|fr|idk|tbh|omg|wyd|imo|btw|lol|lmao)\b/gi, m => SPOKEN[m.toLowerCase()]).replace(/[\p{Extended_Pictographic}\u200d\ufe0f*_~`]/gu, '').replace(/\s+/g, ' ').trim();
+
+export const sentences = t => {
+  const out = [];
+  for (const p of clean(t).match(/[^.!?…]+[.!?…]*\s*/g) || []) {
+    const x = p.trim();
+    if (!/[a-z0-9]/i.test(x)) continue;
+    if (out.length && out.at(-1).length < 12) out[out.length - 1] += ' ' + x; else out.push(x);
+  }
+  return out;
+};
+
+/* ---------- Bouton Écouter ---------- */
+const files = new Map();
+const clipData = url => {
+  if (!files.has(url)) files.set(url, fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).catch(e => { files.delete(url); throw e; }));
+  return files.get(url);
+};
+/** Prépare un son à l'avance pour qu'il parte dès l'appui. */
+export function warm(text, friend) {
+  const clip = clipFor(text);
+  if (clip) clipData(clip).catch(() => {});
+  else if (get().voice.out === 'auto' && voiceReady(friend)) sentences(text).forEach(p => synth(p, friend).catch(() => {}));
+}
+
 let current = null, alive = null;
 const busy = () => speechSynthesis.speaking || speechSynthesis.pending;
 export function hush() {
   if ('speechSynthesis' in window && busy()) speechSynthesis.cancel();
   current?.(); current = null;
 }
-const SPOKEN = { ngl: 'not gonna lie', rn: 'right now', fr: 'for real', idk: "I don't know", tbh: 'to be honest', omg: 'oh my god', wyd: 'what you doing', imo: 'in my opinion', btw: 'by the way', lol: '', lmao: '' };
-const clean = t => t.replace(/\b(ngl|rn|fr|idk|tbh|omg|wyd|imo|btw|lol|lmao)\b/gi, m => SPOKEN[m.toLowerCase()]).replace(/[\p{Extended_Pictographic}\u200d\ufe0f*_~`]/gu, '').replace(/\s+/g, ' ').trim();
-
-const chunks = (t, max) => (t.match(/[^.!?]+[.!?]*\s*/g) || [t]).flatMap(p => {
-  const out = []; let line = '';
-  for (const w of p.trim().split(' ')) { if ((line + ' ' + w).length > max) { out.push(line); line = w; } else line = line ? line + ' ' + w : w; }
-  return [...out, line].filter(Boolean);
-});
-let groqOff = 0;
 export const SAMPLE = 'Hey! This is how I sound. Pretty good, right?';
 
-/** Ordre : voix enregistrée, puis moteur choisi, puis voix de l'appareil. */
-export async function say(text, friend) {
+export async function say(text, friend, onProgress) {
   const cut = 'speechSynthesis' in window && busy();
   hush();
-  const f = FRIENDS[friend] || FRIENDS.june, { out, rate } = get().voice;
-  let stopped = false;
-  current = () => { stopped = true; };
-  const guard = () => { if (!stopped) current = () => { stopped = true; }; return stopped; };
-  const chain = async (parts, make, speed) => {
-    const jobs = parts.map(make);
-    jobs.forEach(j => j.catch(() => {}));
-    for (const job of jobs) {
-      const blob = await job;
-      if (stopped) return;
-      const stop = playBlob(blob, speed), halt = current;
-      current = () => { stopped = true; halt?.(); };
-      await stop;
-      if (stopped) return;
-    }
-  };
-  session(live ? 'play-and-record' : 'playback');
-
+  let stopped = false, q = null;
+  const halt = current = () => { stopped = true; q?.stop(); };
+  const c = unlock(), { out, rate } = get().voice;
   const clip = text === SAMPLE && out !== 'auto' ? null : clipFor(text);
   if (clip) {
-    try { return await playUrl(clip, rate / 0.95); } catch { if (guard()) return; }
+    try {
+      const [data, on] = await Promise.all([clipData(clip), awake(c)]);
+      if (stopped) return;
+      if (on) {
+        const b = await new Promise((ok, no) => c.decodeAudioData(data.slice(0), ok, no));
+        if (stopped) return;
+        q = new Queue(c); q.push(b, 1);
+        return await q.end();
+      }
+    } catch { if (stopped) return; }
+    return playFile(clip, rate / 0.95);
   }
-  text = clean(text);
-  if (!text) return;
-  if (out === 'kokoro') {
-    return chain(chunks(text, 300), async p => { const r = await ask('say', { text: p, voice: f.kokoro, speed: rate }); return wav(r.audio, r.rate); }, 1);
+  const parts = sentences(text);
+  if (!parts.length) return;
+  if (out === 'auto') {
+    try {
+      if (!voiceReady(friend)) await loadVoice(friend, onProgress);
+      if (stopped) return;
+      if (!await awake(c)) throw new AIError('voice', 'Le téléphone a bloqué le son. Appuie encore une fois.');
+      const jobs = parts.map(p => synth(p, friend));
+      jobs.forEach(j => j.catch(() => {}));
+      q = new Queue(c);
+      for (const j of jobs) { const b = await j; if (stopped) return; q.push(b); }
+      return await q.end();
+    } catch (e) { if (stopped) return; if (/bloqué/.test(e.message)) throw e; q?.stop(); }
   }
-  if (out === 'auto' && get().ai.mode === 'groq' && Date.now() > groqOff) {
-    try { return await chain(chunks(text, 190), p => groqTTS(p, f.orpheus), rate / 0.95); }
-    catch (e) { groqOff = Date.now() + (e.kind === 'limit' ? 6e4 : 36e5); if (guard()) return; }
-  }
-  if (!('speechSynthesis' in window)) throw new AIError('voice', 'Aucune voix disponible ici. Active Kokoro dans les réglages.');
+  if (!('speechSynthesis' in window)) throw new AIError('voice', 'Aucune voix disponible sur ce navigateur.');
   /* Un cancel() suivi aussitôt d'un speak() est ignoré par plusieurs téléphones : on ne patiente que dans ce cas. */
   if (cut) await new Promise(r => setTimeout(r, 120));
   if (stopped) return;
-  let r = await utter(text, f, rate, pickVoice(f));
-  if (r === 'silent') r = await utter(text, f, rate, null);
-  if (r === 'silent') throw new AIError('voice', groqOff > Date.now()
-    ? 'La voix Groq ne répond pas. Vérifie dans ta console Groq si Orpheus demande une validation, ou active Kokoro dans les réglages.'
-    : 'Ton appareil n\'a lancé aucune voix. Active Kokoro dans Réglages, « Voix de tes amis ».');
+  const f = FRIENDS[friend] || FRIENDS.june, line = parts.join(' ');
+  let r = await utter(line, f, rate, pickVoice(f));
+  if (r === 'silent') r = await utter(line, f, rate, null);
+  if (r === 'silent') throw new AIError('voice', 'Aucune voix n\'a démarré. Vérifie ta connexion et réessaie.');
+  if (current === halt) current = null;
+}
+/** Secours : lecteur classique, si le contexte audio refuse de démarrer. */
+function playFile(url, rate) {
+  return new Promise((ok, no) => {
+    const a = new Audio(url); a.playbackRate = rate;
+    const stop = current; current = () => { stop?.(); a.pause(); ok(); };
+    a.onended = ok; a.onerror = () => no(new AIError('voice', 'Le son ne se charge pas. Vérifie ta connexion.'));
+    a.play().catch(() => no(new AIError('voice', 'Le téléphone a bloqué le son. Appuie encore une fois.')));
+  });
 }
 /** Lance une phrase. Renvoie 'silent' si la voix ne démarre jamais, sinon 'ok'. */
 function utter(text, f, speed, voice) {
@@ -177,60 +200,172 @@ function utter(text, f, speed, voice) {
     speechSynthesis.speak(u);
   });
 }
-/* Écouter */
-let live = 0;
+
+/* ---------- Micro : un message dicté ---------- */
 export class Recorder {
   async open() {
-    session('play-and-record');
-    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new AIError('mic', 'Ce navigateur ne donne pas accès au micro.');
-    try { this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
-    catch (e) { throw new AIError('mic', e?.name === 'NotFoundError' ? 'Aucun micro détecté.' : 'Le micro est bloqué. Autorise-le pour ce site dans ton navigateur.'); }
+    this.stream = await openMic();
     live++;
-    const c = unlock();
-    this.node = c.createAnalyser(); this.node.fftSize = 1024;
-    this.src = c.createMediaStreamSource(this.stream); this.src.connect(this.node);
-    this.buf = new Float32Array(this.node.fftSize);
-    this.floor = 0.01;
+    unlock();
   }
-  level() {
-    this.node.getFloatTimeDomainData(this.buf);
-    let s = 0; for (const x of this.buf) s += x * x;
-    return Math.sqrt(s / this.buf.length);
-  }
-  /** Enregistre jusqu'à stop(), ou jusqu'à un silence si auto. Renvoie null si rien n'a été dit. */
-  record({ auto = false, onLevel = () => {} } = {}) {
+  record() {
     return new Promise((ok, no) => {
       const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported(t));
-      const rec = new MediaRecorder(this.stream, type ? { mimeType: type } : {});
-      const chunks = [], t0 = performance.now();
-      let spoke = 0, lastVoice = t0, cancelled = false, prev = t0;
+      const rec = new MediaRecorder(this.stream, type ? { mimeType: type } : {}), chunks = [], t0 = performance.now();
       rec.ondataavailable = e => e.data.size && chunks.push(e.data);
       rec.onerror = () => no(new AIError('mic', 'L\'enregistrement a échoué.'));
-      rec.onstop = () => { clearInterval(timer); onLevel(0); this.stop = this.cancel = null; ok(cancelled || spoke < 250 ? null : new Blob(chunks, { type: rec.mimeType })); };
+      rec.onstop = () => { clearTimeout(max); this.stop = null; ok(performance.now() - t0 < 400 ? null : new Blob(chunks, { type: rec.mimeType })); };
       this.stop = () => rec.state !== 'inactive' && rec.stop();
-      this.cancel = () => { cancelled = true; this.stop?.(); };
-      const timer = setInterval(() => {
-        const now = performance.now(), l = this.level(), dt = now - prev; prev = now;
-        const talking = l > Math.max(0.012, this.floor * 2.8);
-        if (talking) { spoke += dt; lastVoice = now; } else this.floor = this.floor * 0.95 + l * 0.05;
-        onLevel(Math.min(1, l * 9));
-        if (now - t0 > 60000 || (auto && spoke > 250 && now - lastVoice > 1500)) this.stop?.();
-      }, 60);
+      const max = setTimeout(() => this.stop?.(), 60000);
       rec.start(250);
     });
   }
-  close() { if (this.stream) live--; this.cancel?.(); this.src?.disconnect(); this.stream?.getTracks().forEach(t => t.stop()); this.stream = null; }
+  close() { if (this.stream) live--; this.stop?.(); this.stream?.getTracks().forEach(t => t.stop()); this.stream = null; if (!live) session('playback'); }
+}
+async function openMic() {
+  if (!navigator.mediaDevices?.getUserMedia) throw new AIError('mic', 'Ce navigateur ne donne pas accès au micro.');
+  session('play-and-record');
+  try { return await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+  catch (e) { throw new AIError('mic', e?.name === 'NotFoundError' ? 'Aucun micro détecté.' : 'Le micro est bloqué. Autorise-le pour ce site dans ton navigateur.'); }
 }
 
-const NOISE = /^(thank you\.?|thanks for watching[.!]?|you|\.|bye\.?|\[.*\]|\(.*\))$/i;
-export async function hear(blob) {
-  let text;
-  if (get().ai.mode === 'groq') text = await groqSTT(blob);
-  else {
-    const c = unlock(), src = await c.decodeAudioData(await blob.arrayBuffer());
-    const off = new OfflineAudioContext(1, Math.ceil(src.duration * 16000), 16000);
-    const n = off.createBufferSource(); n.buffer = src; n.connect(off.destination); n.start();
-    text = (await ask('hear', { audio: (await off.startRendering()).getChannelData(0) })).text;
+let ears = null, earSeq = 0;
+const heard = new Map();
+/** Son → texte. Groq si branché, sinon Whisper dans le navigateur. */
+export async function hear(blob, signal) {
+  if (get().ai.mode === 'groq') return groqSTT(blob, signal);
+  const src = await unlock().decodeAudioData(await blob.arrayBuffer());
+  const off = new OfflineAudioContext(1, Math.ceil(src.duration * 16000), 16000);
+  const n = off.createBufferSource(); n.buffer = src; n.connect(off.destination); n.start();
+  const audio = (await off.startRendering()).getChannelData(0);
+  if (!ears) {
+    ears = new Worker(new URL('./voice-worker.js', import.meta.url), { type: 'module' });
+    ears.onmessage = ({ data: d }) => { const p = heard.get(d.id); if (!p) return; heard.delete(d.id); d.error ? p.no(new AIError('voice', 'L\'écoute locale ne se charge pas.')) : p.ok(d.text); };
   }
-  return blob.size < 12000 && NOISE.test(text) ? '' : text.replace(/^\[.*\]$/, '').trim();
+  return new Promise((ok, no) => { const id = ++earSeq; heard.set(id, { ok, no }); ears.postMessage({ id, op: 'hear', audio }); });
+}
+export function wav(samples, rate) {
+  const b = new DataView(new ArrayBuffer(44 + samples.length * 2));
+  const w = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); b.setUint32(4, 36 + samples.length * 2, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true);
+  b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, rate, true); b.setUint32(28, rate * 2, true);
+  b.setUint16(32, 2, true); b.setUint16(34, 16, true); w(36, 'data'); b.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) b.setInt16(44 + i * 2, Math.max(-1, Math.min(1, samples[i])) * 32767, true);
+  return new Blob([b], { type: 'audio/wav' });
+}
+
+/* ---------- Appel ----------
+   Le micro reste ouvert tout du long. Quand tu te tais, on envoie. Si tu reprends avant la réponse,
+   on annule et on recolle les deux morceaux. Si tu parles pendant la réponse, elle s'arrête. */
+export class Call {
+  constructor(on) { this.on = on; this.phase = 'idle'; this.pre = []; this.utter = []; this.talking = false; this.run = 0; this.quiet = 0; this.job = null; }
+  set(phase) { if (!this.dead) { this.phase = phase; this.on.phase(phase); } }
+  async open() {
+    const first = unlock();
+    this.stream = await openMic();
+    if (this.dead) return this.close();
+    live++; this.counted = true;
+    /* Ouvrir le micro change la fréquence du son sur iPhone : contexte neuf, sinon ça grésille. */
+    const fresh = new Ctx();
+    if (await awake(fresh)) { first.close().catch(() => {}); ctx = fresh; } else fresh.close().catch(() => {});
+    const c = this.c = ctx;
+    await c.audioWorklet.addModule(new URL('./mic-worklet.js', import.meta.url));
+    this.src = c.createMediaStreamSource(this.stream);
+    this.node = new AudioWorkletNode(c, 'mic', { numberOfInputs: 1, numberOfOutputs: 1 });
+    const mute = c.createGain(); mute.gain.value = 0;
+    this.src.connect(this.node).connect(mute).connect(c.destination);
+    this.vad = new Worker(new URL('./vad-worker.js', import.meta.url), { type: 'module' });
+    await new Promise((ok, no) => {
+      const bad = () => no(new AIError('mic', 'La détection de voix ne se charge pas. Vérifie ta connexion.'));
+      this.vad.onerror = bad;
+      this.vad.onmessage = ({ data }) => { if (data.ready) ok(); else if (data.error) bad(); };
+    });
+    if (this.dead) return this.close();
+    this.vad.onmessage = ({ data }) => this.frame(data);
+    this.node.port.onmessage = ({ data }) => this.vad.postMessage(data, [data.buffer]);
+    try { this.lock = await navigator.wakeLock?.request('screen'); } catch { /* facultatif */ }
+  }
+  frame({ p, frame }) {
+    if (this.dead || this.phase === 'idle') return;
+    let e = 0; for (const x of frame) e += x * x;
+    this.on.level(this.phase === 'speak' ? 0 : Math.min(1, Math.sqrt(e / 512) * 9));
+    const over = this.phase === 'speak';
+    if (!this.talking) {
+      this.pre.push(frame); while (this.pre.length > (over ? 32 : 16)) this.pre.shift();
+      this.run = p > (over ? 0.8 : 0.5) ? this.run + 1 : 0;
+      /* Pour lui couper la parole il faut parler un quart de seconde, sinon un bruit suffirait. */
+      if (this.run >= (over ? 8 : 3)) this.begin();
+      return;
+    }
+    this.utter.push(frame);
+    if (p > 0.35) { this.quiet = 0; this.spoken++; } else this.quiet++;
+    const wait = { debut: 32, moyen: 25, avance: 20 }[get().user.level] || 25;
+    if (get().voice.handsFree && this.quiet >= wait) this.end();
+    else if (this.utter.length > 1400) this.end();
+  }
+  begin() {
+    this.talking = true; this.quiet = 0; this.spoken = this.run; this.run = 0;
+    if (this.phase === 'speak') { this.cancel(); this.utter = []; }
+    else if (this.phase === 'think') this.cancel();
+    this.utter.push(...this.pre); this.pre = [];
+    this.set('hear');
+  }
+  /** Fin de phrase : automatique, ou bouton. */
+  end() {
+    if (!this.talking) return;
+    this.talking = false;
+    if (this.spoken < 5 && this.utter.length < 40) { this.utter = []; return this.set('listen'); }
+    this.answer();
+  }
+  cancel() { this.job?.abort(); this.job = null; this.q?.stop(); this.q = null; }
+  async answer() {
+    const job = this.job = new AbortController(), t0 = performance.now();
+    this.set('think');
+    try {
+      const all = new Float32Array(this.utter.length * 512);
+      this.utter.forEach((f, i) => all.set(f, i * 512));
+      const text = await hear(wav(all, 16000), job.signal);
+      if (job.signal.aborted) return;
+      if (!/[a-z0-9]/i.test(text)) { this.utter = []; this.job = null; return this.set('listen'); }
+      this.on.heard(text);
+      await this.voice(this.on.reply(text, job.signal), job, () => { this.utter = []; this.on.commit(text); this.lag = Math.round(performance.now() - t0); });
+    } catch (e) {
+      if (job.signal.aborted || this.dead) return;
+      this.cancel(); this.utter = []; this.set('idle'); this.on.error(e);
+    }
+  }
+  /** Lit des phrases qui arrivent au fur et à mesure. */
+  async voice(stream, job = (this.job = new AbortController()), onStart = () => {}) {
+    const q = this.q = new Queue(this.c), jobs = [];
+    job.signal.addEventListener('abort', () => drop(jobs));
+    let chain = Promise.resolve(), started = false, failed = null;
+    const start = () => { if (!started) { started = true; onStart(); this.set('speak'); } };
+    for await (const s of stream) {
+      if (job.signal.aborted) return;
+      for (const part of sentences(s)) {
+        const j = synth(part, this.on.friend); jobs.push(j); j.catch(() => {});
+        chain = chain.then(async () => {
+          const b = await j;
+          if (job.signal.aborted) return;
+          start(); this.on.line(s, part); q.push(b);
+        }).catch(e => { failed ??= e; });
+      }
+    }
+    await chain;
+    if (job.signal.aborted) return;
+    if (failed && !started) throw failed;
+    start();
+    await q.end();
+    if (job.signal.aborted || this.dead) return;
+    this.job = null; this.pre = []; this.run = 0;
+    this.on.finished(); this.set('listen');
+  }
+  close() {
+    this.dead = true; this.cancel();
+    if (this.counted) { live--; this.counted = false; }
+    this.vad?.terminate(); this.src?.disconnect(); this.node?.disconnect();
+    this.stream?.getTracks().forEach(t => t.stop()); this.stream = null;
+    this.lock?.release?.().catch(() => {});
+    if (ctx && !live) { ctx.close().catch(() => {}); ctx = null; session('playback'); }
+  }
 }

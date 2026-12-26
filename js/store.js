@@ -5,7 +5,7 @@ const blank = () => ({
   theme: 'dark',
   user: { name: '', level: 'moyen', tone: 'street', ready: false },
   ai: { mode: 'none', key: '', model: '' },
-  voice: { out: 'auto', v: 2, rate: 0.95, handsFree: true, subtitles: true },
+  voice: { out: 'auto', v: 3, rate: 0.95, handsFree: true, subtitles: true },
   chats: {}, done: {}, words: [], days: {}
 });
 
@@ -17,7 +17,7 @@ try {
 
 function merge(s) {
   const b = blank();
-  if (s.voice && !s.voice.v && s.voice.out === 'device') s.voice = { ...s.voice, out: 'auto', v: 2 };
+  if (s.voice && s.voice.v !== 3) s.voice = { ...s.voice, out: 'auto', v: 3 };
   return { ...b, ...s, user: { ...b.user, ...s.user }, ai: { ...b.ai, ...s.ai }, voice: { ...b.voice, ...s.voice } };
 }
 

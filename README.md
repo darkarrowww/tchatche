@@ -19,7 +19,8 @@ Apprendre l'anglais en parlant : par message ou au téléphone, avec des personn
 | --- | --- | --- |
 | Conversation | GPT-OSS 120B ou 20B | Qwen3.5 2B via WebLLM |
 | Écoute | Whisper large v3 turbo | Whisper base |
-| Voix | Kokoro (enregistrée) et Orpheus en direct | Kokoro |
+| Voix en direct | Piper, sur l'appareil | Piper, sur l'appareil |
+| Fin de parole | Silero VAD, sur l'appareil | Silero VAD, sur l'appareil |
 
 La clé Groq est saisie par chaque utilisateur et reste dans son navigateur. Elle n'est jamais dans ce dépôt.
 
@@ -28,5 +29,7 @@ La clé Groq est saisie par chaque utilisateur et reste dans son navigateur. Ell
 Aucune compilation : `python3 -m http.server`, puis http://localhost:8000.
 
 ## Licences
+
+Dossier `vendor/` : ONNX Runtime Web (MIT), phonemizer.js (Apache 2.0, contient eSpeak NG sous GPL v3), Silero VAD (MIT), voix Piper VCTK et LibriTTS-R (données CC BY 4.0). Phrases fixes enregistrées avec Kokoro (Apache 2.0).
 
 Code sous licence MIT. Polices Bricolage Grotesque et Atkinson Hyperlegible : licences dans `fonts/`.

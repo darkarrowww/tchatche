@@ -21,23 +21,24 @@ const begin = c => {
   return ch;
 };
 
-/* Un tour de conversation, partagé par le chat et l'appel */
-async function turn(c, voice) {
-  const ch = S.chat(c.id), me = ch.msgs.at(-1);
-  const r = await AI.talk({ friend: c.friend, mission: c.mission, history: ch.msgs, voice });
+const trim = ch => { if (ch.msgs.length > 200) ch.msgs.splice(0, ch.msgs.length - 200); };
+/** Range corrections et objectifs. Renvoie true si la mission vient d'être réussie. */
+function applyNotes(c, me, r) {
+  const ch = S.chat(c.id);
   me.fix = r.corrections; me.alt = r.street;
+  if (!c.mission) return false;
+  ch.goals = [...new Set([...ch.goals, ...r.goals])];
+  if (ch.goals.length !== c.mission.goals.length || ch.won) return false;
+  ch.won = true; S.get().done[c.id] = S.dayKey();
+  c.mission.phrases.forEach(([en, fr]) => S.addWord(en, fr));
+  return true;
+}
+async function turn(c) {
+  const ch = S.chat(c.id), me = ch.msgs.at(-1);
+  const r = await AI.talk({ friend: c.friend, mission: c.mission, history: ch.msgs });
+  const won = applyNotes(c, me, r);
   ch.msgs.push({ t: r.reply });
-  if (ch.msgs.length > 200) ch.msgs.splice(0, ch.msgs.length - 200);
-  if (!voice) S.today().msgs++;
-  let won = false;
-  if (c.mission) {
-    ch.goals = [...new Set([...ch.goals, ...r.goals])];
-    if (ch.goals.length === c.mission.goals.length && !ch.won) {
-      ch.won = won = true;
-      S.get().done[c.id] = S.dayKey();
-      c.mission.phrases.forEach(([en, fr]) => S.addWord(en, fr));
-    }
-  }
+  trim(ch); S.today().msgs++;
   if (!S.save()) toast('Mémoire du navigateur pleine : la suite ne sera pas gardée.');
   return { ...r, won };
 }
@@ -213,9 +214,9 @@ const views = {
       busy = true; $('#ideas').hidden = true;
       draw('<div class="msg"><div class="bub wait" role="img" aria-label="Écrit"><i></i><i></i><i></i></div></div>');
       try {
-        const r = await turn(c, false);
+        const r = await turn(c);
         if (!alive) return;
-        draw(); if (r.won) toast('Mission réussie');
+        draw(); V.warm(r.reply, c.friend); if (r.won) toast('Mission réussie');
       } catch (e) {
         if (!alive) return;
         draw(`<div class="err" role="alert"><p>${esc(e.message)}</p><button class="link" id="retry">Réessayer</button>${['key', 'model', 'gpu'].includes(e.kind) ? '<br><a class="link" href="#connect">Ouvrir le branchement</a>' : ''}</div>`);
@@ -276,7 +277,10 @@ const views = {
       } catch (err) { out.remove(); toast(err.message); }
     };
     draw();
-    if (ch.msgs.at(-1).me && AI.ready()) ask();
+    const latest = ch.msgs.at(-1);
+    if (!latest.me) V.warm(latest.t, c.friend);
+    if (AI.ready()) V.loadVoice(c.friend).then(() => alive && !ch.msgs.at(-1).me && V.warm(ch.msgs.at(-1).t, c.friend)).catch(() => {});
+    if (latest.me && AI.ready()) ask();
     leave = () => { alive = false; rec?.close(); V.hush(); };
   },
 
@@ -284,76 +288,72 @@ const views = {
     const c = ctxOf(id); if (!c) return go('friends');
     if (!AI.ready()) return go('connect');
     const ch = begin(c), m = c.mission, set = S.get().voice;
-    let alive = true, started = false, paused = false, rec = null, t0 = 0, phase = 'idle', counted = 0;
+    let alive = true, call = null, t0 = 0, counted = 0, ticker, said = '', mine = '', draft = null;
     app.innerHTML = `<main class="call" data-s="idle"><div class="who"><h1>${c.f.name}</h1><p id="time">${m ? esc(m.title) : c.f.city}</p></div><div id="cg">${m ? goalsList(m.goals, ch.goals) : ''}</div>
       <div class="face"><div class="halo"></div>${avatar(c.friend)}</div><p class="state" id="st" role="status">Prêt ?</p><div class="subs" id="subs"></div>
       <div class="keys"><button class="key" id="sub" aria-label="Sous-titres" aria-pressed="${set.subtitles}">${icon('text')}</button><button class="key talk" id="go" aria-label="Démarrer l'appel">${icon('phone')}</button><button class="key hang" id="hang" aria-label="Raccrocher">${icon('hang')}</button></div></main>`;
     const root = $('.call'), st = $('#st'), subs = $('#subs'), btn = $('#go');
-    const mode = (s, text) => {
-      phase = s; root.dataset.s = s; st.textContent = text; root.style.setProperty('--lv', 0);
-      const L = { listen: ['send', 'J\'ai fini de parler'], speak: ['mic', `Couper ${c.f.name} et parler`], idle: ['mic', 'Parler'], think: ['mic', 'Patiente'] }[s];
-      btn.innerHTML = icon(L[0]); btn.setAttribute('aria-label', L[1]); btn.disabled = s === 'think';
+    const LOOK = { idle: ['En pause. Appuie pour reprendre', 'mic', 'Reprendre'], listen: ['Je t\'écoute', 'mic', 'Parle, je t\'écoute'], hear: ['Je t\'écoute', 'send', 'J\'ai fini de parler'], think: ['Hmm', 'mic', 'Patiente'], speak: [`${c.f.name} parle`, 'stop', `Couper ${c.f.name}`] };
+    const look = s => {
+      if (!alive) return;
+      root.dataset.s = s === 'hear' ? 'listen' : s;
+      if (s !== 'listen' && s !== 'hear') root.style.setProperty('--lv', 0);
+      st.textContent = LOOK[s][0]; btn.innerHTML = icon(LOOK[s][1]); btn.setAttribute('aria-label', LOOK[s][2]);
     };
-    const them = () => { const x = [...ch.msgs].reverse().find(q => !q.me); return x ? x.t : ''; };
     const paint = () => {
-      const me = [...ch.msgs].reverse().find(q => q.me);
-      subs.innerHTML = started ? `${set.subtitles ? `${me ? `<p class="you" lang="en">${esc(me.t)}</p>` : ''}` : ''}${me?.fix?.length ? fixes(me.fix.slice(0, 1)) : ''}${me?.alt ? `<p class="small"><span class="soft">Entre potes :</span> <b lang="en">${esc(me.alt)}</b></p>` : ''}${set.subtitles ? `<p class="them" lang="en">${esc(them())}</p>` : ''}` : '<p class="soft">Mets tes écouteurs si tu peux. Parle normalement, avec des fautes, c\'est le but.</p>';
+      const last = [...ch.msgs].reverse().find(q => q.me);
+      const you = mine || last?.t || '';
+      subs.innerHTML = call ? `${set.subtitles && you ? `<p class="you" lang="en">${esc(you)}</p>` : ''}${!mine && last?.fix?.length ? fixes(last.fix.slice(0, 1)) : ''}${!mine && last?.alt ? `<p class="small"><span class="soft">Entre potes :</span> <b lang="en">${esc(last.alt)}</b></p>` : ''}${set.subtitles && said ? `<p class="them" lang="en">${esc(said)}</p>` : ''}`
+        : '<p class="soft">Parle normalement, avec des fautes, c\'est le but. Tu peux lui couper la parole. Avec des écouteurs, c\'est encore mieux.</p>';
       if (m) $('#cg').innerHTML = goalsList(m.goals, ch.goals);
     };
-    const pause = text => { paused = true; mode('idle', text); };
     const clock = () => {
       if (!t0) return;
       const s = Math.floor((Date.now() - t0) / 1000);
       if (alive) $('#time').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
       if (s - counted >= 5) { S.today().call += s - counted; counted = s; S.save(); }
     };
-    let ticker;
-    const speak = async () => {
-      mode('speak', `${c.f.name} parle`); paint();
-      try { await V.say(them(), c.friend); }
-      catch (e) { toast(e.message); }
+    /* Corrections calculées pendant que l'ami parle : elles n'attendent personne et ne bloquent rien. */
+    const review = async at => {
+      try {
+        const r = await AI.analyse({ friend: c.friend, mission: m, history: ch.msgs.slice(0, at + 1) });
+        const won = applyNotes(c, ch.msgs[at], r);
+        S.save(); if (!alive) return;
+        paint(); if (won) toast('Mission réussie');
+      } catch { /* les corrections manquent, l'appel continue */ }
     };
-    const loop = async first => {
-      paused = false;
-      if (first) await speak();
-      let silent = 0;
-      while (alive && !paused) {
-        mode('listen', set.handsFree ? 'Je t\'écoute' : 'Je t\'écoute, appuie quand tu as fini');
-        try {
-          const blob = await rec.record({ auto: set.handsFree, onLevel: l => root.style.setProperty('--lv', l) });
-          if (!alive) return;
-          mode('think', 'Une seconde');
-          const text = blob ? await V.hear(blob) : '';
-          if (!alive) return;
-          if (!text) { if (++silent >= 2) return pause('Je n\'entends rien. Appuie pour parler.'); continue; }
-          silent = 0;
-          if (ch.msgs.at(-1).me) ch.msgs.at(-1).t += ' ' + text; else ch.msgs.push({ me: true, t: text });
-          S.save(); paint();
-          const r = await turn(c, true);
-          if (!alive) return;
-          if (r.won) toast('Mission réussie');
-          await speak();
-        } catch (e) { if (!alive) return; toast(e.message); return pause('Appuie pour reprendre'); }
-      }
+    const hooks = {
+      friend: c.friend,
+      phase: look,
+      level: l => root.style.setProperty('--lv', l),
+      heard: t => { mine = t; said = ''; paint(); },
+      reply: (t, signal) => AI.speak({ friend: c.friend, mission: m, history: [...ch.msgs, { me: true, t }], signal }),
+      commit: t => { mine = ''; ch.msgs.push({ me: true, t }); draft = { t: '' }; ch.msgs.push(draft); review(ch.msgs.length - 2); },
+      line: (s, part) => { said = (said + ' ' + part).trim(); if (draft) { draft.t = said; S.save(); } paint(); },
+      finished: () => { draft = null; trim(ch); S.save(); },
+      error: e => { mine = ''; toast(e.message); paint(); }
     };
     btn.onclick = async () => {
-      if (!started) {
-        V.unlock(); V.prime(); btn.disabled = true; st.textContent = 'J\'ouvre le micro';
-        try { rec = new V.Recorder(); await rec.open(); }
-        catch (e) { btn.disabled = false; st.textContent = e.message; return; }
-        if (!alive) return rec.close();
-        started = true; t0 = Date.now(); ticker = setInterval(clock, 1000);
-        return loop(true);
+      if (!call) {
+        call = new V.Call(hooks); btn.disabled = true; st.textContent = 'J\'ouvre le micro';
+        const voice = V.loadVoice(c.friend, p => { if (alive && p < 1) st.textContent = `Je prépare la voix : ${Math.round(p * 100)} %`; });
+        voice.catch(() => {});
+        try { await call.open(); if (alive && !V.voiceReady(c.friend)) st.textContent = 'Je prépare la voix'; await voice; }
+        catch (e) { call.close(); call = null; if (alive) { btn.disabled = false; st.textContent = e.kind === 'voice' ? 'La voix ne se charge pas. Vérifie ta connexion et réessaie.' : e.message; } return; }
+        if (!alive) return call.close();
+        btn.disabled = false; t0 = Date.now(); ticker = setInterval(clock, 1000);
+        const last = ch.msgs.at(-1);
+        if (last.me) return call.set('listen');
+        return call.voice([last.t]).catch(() => call?.set('listen'));
       }
-      V.unlock();
-      if (phase === 'listen') rec.stop?.();
-      else if (phase === 'speak') V.hush();
-      else if (phase === 'idle') loop(false);
+      if (call.phase === 'hear') call.end();
+      else if (call.phase === 'speak') { call.cancel(); draft = null; call.set('listen'); }
+      else if (call.phase === 'idle') { V.unlock(); call.set('listen'); }
     };
     $('#sub').onclick = e => { set.subtitles = !set.subtitles; S.save(); e.currentTarget.setAttribute('aria-pressed', set.subtitles); paint(); };
-    $('#hang').onclick = () => go(started && ch.msgs.some(x => x.me) ? `recap/${id}` : m ? `mission/${id}` : 'friends');
-    paint();
-    leave = () => { clock(); alive = false; clearInterval(ticker); rec?.close(); V.hush(); };
+    $('#hang').onclick = () => go(call && ch.msgs.some(x => x.me) ? `recap/${id}` : m ? `mission/${id}` : 'friends');
+    paint(); V.loadVoice(c.friend).catch(() => {});
+    leave = () => { clock(); alive = false; clearInterval(ticker); call?.close(); if (ch.msgs.at(-1) && !ch.msgs.at(-1).t) ch.msgs.pop(); };
   },
 
   async connect() {
@@ -395,11 +395,10 @@ const views = {
       <section><fieldset><legend>Ton niveau</legend>${Object.entries(LEVELS).map(([k, l]) => opt('lv', k, s.user.level, l.name, l.hint)).join('')}</fieldset></section>
       <section><fieldset><legend>Ton anglais</legend>${opt('tn', 'street', s.user.tone, 'Comme les jeunes', 'Argot, raccourcis, vraie façon de parler entre potes. Les scènes pro restent propres.')}${opt('tn', 'classic', s.user.tone, 'Classique', 'Anglais courant, sans argot.')}</fieldset></section>
       <section class="sect"><h2>IA</h2><p>${s.ai.mode === 'groq' ? 'Branchée sur Groq.' : s.ai.mode === 'local' ? `IA locale (${AI.LOCAL_MODEL}).` : 'Pas encore branchée.'}</p><div id="md"></div><a class="btn alt" href="#connect">${s.ai.mode === 'none' ? 'Brancher l\'IA' : 'Changer'}</a></section>
-      <section class="sect"><fieldset><legend>Voix de tes amis</legend>${opt('vo', 'auto', v.out, 'Automatique', 'Conseillé. Vraies voix enregistrées, et voix Groq pour les réponses en direct.')}${opt('vo', 'device', v.out, 'Voix de l\'appareil', 'Pour les réponses en direct. La qualité dépend de ton téléphone.')}${opt('vo', 'kokoro', v.out, 'Kokoro', 'Open source, une voix par personnage. Environ 90 Mo à télécharger, lente sur un petit téléphone.')}</fieldset>
-        <p class="note" id="vn" role="status"></p>
+      <section class="sect"><fieldset><legend>Voix de tes amis</legend>${opt('vo', 'auto', v.out, 'Voix de Tchatche', 'Open source, une par personnage. 22 Mo par accent à télécharger une fois, puis tout se passe sur ton appareil.')}${opt('vo', 'device', v.out, 'Voix de l\'appareil', 'Seulement pour les messages. Dépend de ton téléphone.')}</fieldset>
         <label class="field"><span>Vitesse de parole</span><select id="rt">${[[0.75, 'Lente'], [0.95, 'Normale'], [1.1, 'Rapide']].map(([n, t]) => `<option value="${n}" ${n === v.rate ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <button class="btn alt" data-say="Hey! This is how I sound. Pretty good, right?" data-who="maya">${icon('ear')}Écouter un essai</button>
-        <label class="opt"><input type="checkbox" id="hf" ${v.handsFree ? 'checked' : ''}><span><b>Mains libres pendant les appels</b><span>L'appli détecte quand tu as fini de parler. Décoche s'il y a du bruit autour de toi.</span></span></label></section>
+        <label class="opt"><input type="checkbox" id="hf" ${v.handsFree ? 'checked' : ''}><span><b>Mains libres pendant les appels</b><span>L'appli répond dès que tu te tais. Décoche pour appuyer toi-même quand tu as fini.</span></span></label></section>
       <section class="sect"><h2>Tes données</h2><p class="soft">Tout est gardé dans ce navigateur. Pour changer d'appareil, exporte puis importe. La clé Groq n'est pas dans le fichier.</p>
         <div class="actions two"><button class="btn alt" id="ex">Exporter</button><button class="btn alt" id="im">Importer</button></div><input type="file" id="fl" accept="application/json,.json" hidden>
         <button class="link" id="rs">Tout effacer</button></section>`);
@@ -409,15 +408,7 @@ const views = {
     $$('[name=lv]').forEach(r => r.onchange = () => { s.user.level = r.value; S.save(); });
     $('#rt').onchange = e => { v.rate = +e.target.value; S.save(); };
     $('#hf').onchange = e => { v.handsFree = e.target.checked; S.save(); };
-    $$('[name=vo]').forEach(r => r.onchange = async () => {
-      const n = $('#vn');
-      if (r.value !== 'kokoro') { v.out = r.value; S.save(); n.textContent = ''; return; }
-      n.className = 'note'; n.textContent = 'Téléchargement de Kokoro';
-      try {
-        await V.preload('tts', p => { n.textContent = `Téléchargement de Kokoro : ${Math.round(p * 100)} %`; });
-        v.out = 'kokoro'; S.save(); n.className = 'note good'; n.textContent = 'Kokoro est prêt.';
-      } catch (e) { n.className = 'note bad'; n.textContent = e.message; v.out = 'auto'; S.save(); if ($('[name=vo][value=auto]')) $('[name=vo][value=auto]').checked = true; }
-    });
+    $$('[name=vo]').forEach(r => r.onchange = () => { v.out = r.value; S.save(); });
     $('#ex').onclick = () => {
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([S.exportData()], { type: 'application/json' }));
       a.download = `tchatche-${S.dayKey()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
@@ -454,8 +445,8 @@ async function listen(text, who, btn) {
   const n = ++playing;
   $$('.playing').forEach(b => b.classList.remove('playing'));
   btn?.classList.add('playing');
-  if (!clipFor(text)) V.prime();
-  try { await V.say(text, who); } catch (e) { toast(e.message); }
+  if (!clipFor(text) && !V.voiceReady(who)) toast('Je prépare la voix, une seule fois');
+  try { await V.say(text, who, p => p < 1 && n === playing && toast(`Je prépare la voix : ${Math.round(p * 100)} %`)); } catch (e) { toast(e.message); }
   if (n === playing) btn?.classList.remove('playing');
 }
 document.addEventListener('click', e => {
@@ -472,6 +463,8 @@ function route() {
   if (name !== 'chat') scrollTo(0, 0);
   document.title = `${{ today: 'Aujourd\'hui', friends: 'Parler', program: 'Programme', notebook: 'Carnet', slang: 'Argot', settings: 'Réglages', connect: 'Brancher l\'IA' }[name] || (getMission(arg)?.title ?? FRIENDS[arg]?.name ?? 'Tchatche')} · Tchatche`;
 }
+const seen = 'IntersectionObserver' in window && new IntersectionObserver(list => list.forEach(x => { if (x.isIntersecting) { seen.unobserve(x.target); if (clipFor(x.target.dataset.say)) V.warm(x.target.dataset.say, x.target.dataset.who); } }));
+if (seen) new MutationObserver(() => $$('[data-say]:not([data-seen])').forEach(b => { b.dataset.seen = 1; seen.observe(b); })).observe(app, { childList: true, subtree: true });
 addEventListener('hashchange', route);
 addEventListener('pagehide', () => S.save());
 if ('speechSynthesis' in window) speechSynthesis.getVoices();

@@ -3,6 +3,7 @@ import { FRIENDS, LEVELS, PRO } from './content.js';
 
 const GROQ = 'https://api.groq.com/openai/v1';
 const CHAT_PREF = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
+const HINT = "Yo, what's good bro? I'm gonna link up with the mandem, innit. No cap, it's lowkey fire.";
 const STT_PREF = ['whisper-large-v3-turbo', 'whisper-large-v3'];
 export const LOCAL_MODEL = 'Qwen3.5-2B';
 const WEBLLM = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/lib/index.js';
@@ -15,15 +16,15 @@ export const canRunLocal = async () => {
 
 function explain(status) {
   if (status === 401) return new AIError('key', 'Ta clé Groq est refusée. Vérifie-la dans les réglages.');
-  if (status === 429) return new AIError('limit', 'Limite gratuite atteinte pour l\'instant. Attends une minute, puis renvoie.');
+  if (status === 429) return new AIError('limit', 'Limite gratuite de Groq atteinte. Attends une minute. Si ça continue, c\'est la limite du jour : reviens demain.');
   if (status === 404) return new AIError('model', 'Ce modèle n\'existe plus chez Groq. Choisis-en un autre dans les réglages.');
   return new AIError('server', `L'IA n'a pas répondu (erreur ${status}). Réessaie.`);
 }
 async function groq(path, opts, key = get().ai.key) {
   let r;
   try {
-    r = await fetch(GROQ + path, { ...opts, headers: { ...opts?.headers, Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(45000) });
-  } catch { throw new AIError('net', 'Pas de réponse. Vérifie ta connexion et réessaie.'); }
+    r = await fetch(GROQ + path, { ...opts, headers: { ...opts?.headers, Authorization: `Bearer ${key}` }, signal: opts?.signal || AbortSignal.timeout(45000) });
+  } catch (e) { if (opts?.signal?.aborted) throw e; throw new AIError('net', 'Pas de réponse. Vérifie ta connexion et réessaie.'); }
   if (!r.ok) throw explain(r.status);
   return r.json();
 }
@@ -54,8 +55,16 @@ export function loadLocal(onProgress = () => {}) {
     .finally(() => { loading = null; }));
 }
 
-async function complete(messages, schema, name) {
-  const { mode, model } = get().ai;
+const resting = new Map();
+const rest = (id, status) => resting.set(id, Date.now() + (status === 429 ? 30e3 : 10 * 60e3));
+/** Modèles à essayer, celui choisi en premier, ceux qui ont atteint leur limite à la fin. */
+function order(pref) {
+  const list = [...new Set([pref === CHAT_PREF ? get().ai.model : '', ...pref])].filter(Boolean), now = Date.now();
+  return list.sort((a, b) => ((resting.get(a) || 0) > now) - ((resting.get(b) || 0) > now));
+}
+
+async function complete(messages, schema, name, pref = CHAT_PREF) {
+  const { mode } = get().ai;
   if (mode === 'local') {
     const e = await loadLocal();
     const r = await e.chat.completions.create({
@@ -76,14 +85,12 @@ async function complete(messages, schema, name) {
       })
     });
   };
-  const first = model || CHAT_PREF[0];
-  let r;
-  try { r = await send(first); }
-  catch (e) {
-    const backup = CHAT_PREF.find(id => id !== first);
-    if (!['limit', 'model', 'server'].includes(e.kind)) throw e;
-    r = await send(backup);
+  let r, err;
+  for (const id of order(pref)) {
+    try { r = await send(id); break; }
+    catch (e) { err = e; if (!['limit', 'model', 'server'].includes(e.kind)) throw e; rest(id, e.kind === 'limit' ? 429 : 500); }
   }
+  if (!r) throw err;
   return parse(r.choices?.[0]?.message?.content);
 }
 function parse(text) {
@@ -94,6 +101,11 @@ function parse(text) {
 const str = { type: 'string' };
 const obj = props => ({ type: 'object', properties: props, required: Object.keys(props), additionalProperties: false });
 const arr = items => ({ type: 'array', items });
+const NOTES = obj({
+  street: str,
+  corrections: arr(obj({ wrong: str, right: str, why: str })),
+  goals_done: arr({ type: 'integer' })
+});
 const TURN = obj({
   reply: str,
   street: str,
@@ -107,9 +119,13 @@ const SLANG_BY = {
   dex: 'New York youth English: yo, bro, bet, deadass, no cap, lowkey, "what\'s good", "I got you", mad (= very)',
   june: 'LA youth English: y\'all, lowkey, fire, for real, bet, "I\'m dead", "say less", vibe'
 };
+const review = (street, mission, voice) => `OUTPUT: only JSON {"reply","street","corrections","goals_done"}.
+"corrections": real mistakes in the learner's LAST message only, 3 at most, most useful first, [] if it is fine. Ignore capitals, punctuation, typos of one letter${voice ? ', spelling (it was transcribed from speech)' : ''} and casual texting style. "wrong" = the exact words copied from the message, as short as possible. "right" = the natural English for those words. ${street ? 'Slang, dropped words and casual grammar ("you good?", "I ain\'t", "gonna", "what you doing") are CORRECT here: never turn them into formal English. "right" must be what a young native would really say.' : 'If a slang word does not fit this situation, you may correct it and say why.'} "why" = one short simple sentence IN FRENCH, using "tu".
+"street": ${street ? 'the learner\'s whole last message rewritten the way a young native would say it to a friend, same meaning, same length. Use "" if it already sounds like that.' : 'always "".'}
+"goals_done": ${mission ? 'indices of every goal the learner has accomplished so far in the whole conversation. Be fair, not strict.' : 'always [].'}`;
 export const isStreet = (friend, mission) => get().user.tone === 'street' && friend !== 'arthur' && !PRO.includes(mission?.id);
 
-function system(friend, mission, voice) {
+function system(friend, mission, voice, spoken = false) {
   const f = FRIENDS[friend], { user } = get(), street = isStreet(friend, mission);
   return [
     `You are ${f.persona} You are talking with ${user.name || 'a friend'}, a French speaker learning English.`,
@@ -123,10 +139,7 @@ function system(friend, mission, voice) {
       : 'STYLE: Text like a friend. 1 to 3 short sentences, at most one emoji and not every time.',
     'React to what they said before anything else, and share something of your own. Ask at most one question. Stay in character. Never act like a teacher in "reply" and never mention corrections there. If the learner writes in French, reply in simple English and give them the English version as a correction.',
     mission ? `GOALS for the learner: ${mission.goals.map((g, i) => `[${i}] ${g[1]}`).join('; ')}. Steer the scene so each one can happen naturally, without announcing them. When all are done, wind the scene down.` : '',
-    `OUTPUT: only JSON {"reply","street","corrections","goals_done"}.
-"corrections": real mistakes in the learner's LAST message only, 3 at most, most useful first, [] if it is fine. Ignore capitals, punctuation, typos of one letter${voice ? ', spelling (it was transcribed from speech)' : ''} and casual texting style. "wrong" = the exact words copied from the message, as short as possible. "right" = the natural English for those words. ${street ? 'Slang, dropped words and casual grammar ("you good?", "I ain\'t", "gonna", "what you doing") are CORRECT here: never turn them into formal English. "right" must be what a young native would really say.' : 'If a slang word does not fit this situation, you may correct it and say why.'} "why" = one short simple sentence IN FRENCH, using "tu".
-"street": ${street ? 'the learner\'s whole last message rewritten the way a young native would say it to a friend, same meaning, same length. Use "" if it already sounds like that.' : 'always "".'}
-"goals_done": ${mission ? 'indices of every goal the learner has accomplished so far in the whole conversation. Be fair, not strict.' : 'always [].'}`
+    spoken ? 'OUTPUT: only the words you say out loud, as plain text. No JSON, no quotes, no stage directions.' : review(street, mission, voice)
   ].filter(Boolean).join('\n');
 }
 
@@ -137,16 +150,82 @@ export async function talk({ friend, mission, history, voice }) {
     ...history.slice(local ? -8 : -14).map(m => ({ role: m.me ? 'user' : 'assistant', content: m.t }))
   ];
   const r = await complete(messages, TURN, 'turn');
-  const last = history.at(-1).t.toLowerCase();
   if (!r.reply || typeof r.reply !== 'string') throw new AIError('format', 'Réponse vide. Renvoie ton message.');
+  return { reply: r.reply.trim(), ...notes(r, history.at(-1).t, mission) };
+}
+function notes(r, said, mission) {
+  const last = said.toLowerCase();
   return {
-    reply: r.reply.trim(),
     street: typeof r.street === 'string' && plain(r.street) !== plain(last) ? r.street.trim().slice(0, 400) : '',
     corrections: (Array.isArray(r.corrections) ? r.corrections : [])
       .filter(c => c?.wrong && c.right && last.includes(String(c.wrong).toLowerCase()) && String(c.wrong).toLowerCase() !== String(c.right).toLowerCase())
       .slice(0, 3).map(c => ({ wrong: String(c.wrong), right: String(c.right), why: String(c.why || '') })),
     goals: (Array.isArray(r.goals_done) ? r.goals_done : []).filter(i => Number.isInteger(i) && mission && i >= 0 && i < mission.goals.length)
   };
+}
+
+/** Appel : corrections du dernier message, demandées à part pour ne pas retarder la voix. */
+export async function analyse({ friend, mission, history }) {
+  const street = isStreet(friend, mission), at = history.length - 1;
+  const r = await complete([
+    { role: 'system', content: [
+      'You review one spoken message from a French speaker learning English. Judge only the message marked LAST.',
+      mission ? `GOALS for the learner: ${mission.goals.map((g, i) => `[${i}] ${g[1]}`).join('; ')}.` : '',
+      review(street, mission, true).replace('"reply",', '')
+    ].filter(Boolean).join('\n') },
+    { role: 'user', content: history.slice(-7).map((m, i, l) => `${i === l.length - 1 ? 'LAST ' : ''}${m.me ? 'Learner' : 'Friend'}: ${m.t}`).join('\n') }
+  ], NOTES, 'notes', [...CHAT_PREF].sort((x, y) => (y.endsWith('20b') ? 1 : 0) - (x.endsWith('20b') ? 1 : 0)));
+  return notes(r, history[at].t, mission);
+}
+
+/** Appel : la réponse arrive au fil de l'eau, une phrase à la fois. */
+export async function* speak({ friend, mission, history, signal }) {
+  const local = get().ai.mode === 'local';
+  const messages = [
+    { role: 'system', content: system(friend, mission, true, true) },
+    ...history.slice(local ? -8 : -12).map(m => ({ role: m.me ? 'user' : 'assistant', content: m.t }))
+  ];
+  let buf = '', any = false;
+  for await (const bit of local ? localStream(messages, signal) : groqStream(messages, signal)) {
+    buf = (buf + bit).replace(/<think>[\s\S]*?<\/think>/g, '');
+    if (buf.includes('<think>')) continue;
+    for (let m; (m = buf.match(/^\s*(.{2,}?[.!?…]+["'”]?)\s+(?=\S)/s));) { any = true; yield m[1].trim(); buf = buf.slice(m[0].length); }
+  }
+  if (buf.trim()) { any = true; yield buf.trim(); }
+  if (!any) throw new AIError('format', 'Réponse vide. Répète ta phrase.');
+}
+async function* localStream(messages, signal) {
+  const e = await loadLocal();
+  for await (const c of await e.chat.completions.create({ messages, temperature: 0.7, max_tokens: 160, stream: true, extra_body: { enable_thinking: false } })) {
+    if (signal?.aborted) { e.interruptGenerate(); return; }
+    yield c.choices[0]?.delta?.content || '';
+  }
+}
+async function* groqStream(messages, signal) {
+  let r;
+  for (const id of order(CHAT_PREF)) {
+    try {
+      r = await fetch(`${GROQ}/chat/completions`, {
+        method: 'POST', signal, headers: { Authorization: `Bearer ${get().ai.key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: id, messages, stream: true, temperature: 0.8, max_completion_tokens: 500, ...(id.includes('gpt-oss') ? { reasoning_effort: 'low' } : {}) })
+      });
+    } catch (e) { if (signal?.aborted) throw e; throw new AIError('net', 'Pas de réponse. Vérifie ta connexion.'); }
+    if (r.ok) break;
+    if (r.status === 401) throw explain(401);
+    rest(id, r.status);
+  }
+  if (!r.ok) throw explain(r.status);
+  const reader = r.body.getReader(), dec = new TextDecoder();
+  for (let tail = ''; ;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    const rows = (tail + dec.decode(value, { stream: true })).split('\n');
+    tail = rows.pop();
+    for (const row of rows) {
+      if (!row.startsWith('data: ') || row.includes('[DONE]')) continue;
+      try { yield JSON.parse(row.slice(6)).choices?.[0]?.delta?.content || ''; } catch { /* ligne incomplète */ }
+    }
+  }
 }
 
 const plain = t => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -168,30 +247,20 @@ export async function translate(text) {
   return { fr: String(r.fr || ''), words: (r.words || []).filter(w => w.en && w.fr).slice(0, 3) };
 }
 
-/** Voix Orpheus (modèle ouvert) chez Groq, 200 caractères au plus. Renvoie un WAV. */
-export async function speech(text, voice) {
-  let r;
-  try {
-    r = await fetch(`${GROQ}/audio/speech`, {
-      method: 'POST', headers: { Authorization: `Bearer ${get().ai.key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'canopylabs/orpheus-v1-english', voice, input: text, response_format: 'wav' }), signal: AbortSignal.timeout(20000)
-    });
-  } catch { throw new AIError('net', 'Pas de réponse. Vérifie ta connexion.'); }
-  if (!r.ok) throw explain(r.status);
-  return new Blob([await r.arrayBuffer()], { type: 'audio/wav' });
-}
-
-export async function transcribe(blob) {
-  const ext = /mp4|m4a|aac/.test(blob.type) ? 'm4a' : /ogg/.test(blob.type) ? 'ogg' : 'webm';
-  const send = model => {
+export async function transcribe(blob, signal) {
+  const ext = /wav/.test(blob.type) ? 'wav' : /mp4|m4a|aac/.test(blob.type) ? 'm4a' : /ogg/.test(blob.type) ? 'ogg' : 'webm';
+  let err;
+  for (const model of order(STT_PREF)) {
     const form = new FormData();
     form.append('file', blob, `voice.${ext}`);
     form.append('model', model);
     form.append('language', 'en');
     form.append('temperature', '0');
-    if (get().user.tone === 'street') form.append('prompt', "Yo, what's good bro? I'm gonna link up with the mandem, innit. No cap, it's lowkey fire.");
-    return groq('/audio/transcriptions', { method: 'POST', body: form });
-  };
-  try { return (await send(STT_PREF[0])).text.trim(); }
-  catch (e) { if (['key', 'net'].includes(e.kind)) throw e; return (await send(STT_PREF[1])).text.trim(); }
+    if (get().user.tone === 'street') form.append('prompt', HINT);
+    try {
+      const text = (await groq('/audio/transcriptions', { method: 'POST', body: form, signal })).text.trim();
+      return plain(HINT).includes(plain(text)) && text.length > 12 ? '' : text;
+    } catch (e) { if (signal?.aborted || ['key', 'net'].includes(e.kind)) throw e; err = e; rest(model, e.kind === 'limit' ? 429 : 500); }
+  }
+  throw err;
 }

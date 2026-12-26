@@ -6,6 +6,7 @@ Apprendre l'anglais en parlant : par message ou au téléphone, avec des personn
 
 ## Ce qu'elle fait
 
+- L'anglais que les jeunes parlent vraiment, avec un lexique d'argot UK et US.
 - Une séance par jour : réviser, écrire, appeler.
 - 24 missions en 6 chapitres, avec 3 objectifs à réussir dans chacune.
 - Discussion libre avec Maya, Dex, June, Arthur et Kemi.

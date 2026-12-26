@@ -1,5 +1,5 @@
 import { get } from './store.js';
-import { FRIENDS, LEVELS } from './content.js';
+import { FRIENDS, LEVELS, PRO } from './content.js';
 
 const GROQ = 'https://api.groq.com/openai/v1';
 const CHAT_PREF = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
@@ -96,23 +96,36 @@ const obj = props => ({ type: 'object', properties: props, required: Object.keys
 const arr = items => ({ type: 'array', items });
 const TURN = obj({
   reply: str,
+  street: str,
   corrections: arr(obj({ wrong: str, right: str, why: str })),
   goals_done: arr({ type: 'integer' })
 });
 
+const SLANG_BY = {
+  maya: 'London youth English: innit, bruv, peak, bare, safe, fam, mad, jokes, long, "you good?", "what you saying"',
+  kemi: 'London youth English with a music-scene flavour: wagwan, innit, peak, safe, fam, bare, vibes, "it slaps"',
+  dex: 'New York youth English: yo, bro, bet, deadass, no cap, lowkey, "what\'s good", "I got you", mad (= very)',
+  june: 'LA youth English: y\'all, lowkey, fire, for real, bet, "I\'m dead", "say less", vibe'
+};
+export const isStreet = (friend, mission) => get().user.tone === 'street' && friend !== 'arthur' && !PRO.includes(mission?.id);
+
 function system(friend, mission, voice) {
-  const f = FRIENDS[friend], { user } = get();
+  const f = FRIENDS[friend], { user } = get(), street = isStreet(friend, mission);
   return [
     `You are ${f.persona} You are talking with ${user.name || 'a friend'}, a French speaker learning English.`,
     mission ? `SCENE: ${mission.scene}` : 'There is no scene: this is a free chat between friends. Follow the learner\'s topics.',
     `LANGUAGE: ${LEVELS[user.level].rule} Always reply in English.`,
+    street
+      ? `REGISTER: The learner wants the English that young people really speak with friends, never textbook English. ${SLANG_BY[friend]}. Always use contractions and gonna / wanna / gotta. Put 1 or 2 slang expressions in each message, the way a real person would, never a parody. ${user.level === 'debut' ? 'Only one slang expression per message, with simple words around it so it can be guessed.' : ''} Never say "Hello, how are you?" or anything a textbook would say. No slurs, no insults.`
+      : `REGISTER: Natural spoken English that is right for the situation. ${mission ? 'If the learner uses street slang here, react with slight surprise, as a real person in that role would.' : ''}`,
     voice
-      ? 'STYLE: This is a phone call. 1 or 2 short spoken sentences. No emoji, no lists, no symbols.'
+      ? 'STYLE: This is a phone call. 1 or 2 short spoken sentences. No emoji, no lists, no symbols, no texting abbreviations.'
       : 'STYLE: Text like a friend. 1 to 3 short sentences, at most one emoji and not every time.',
     'React to what they said before anything else, and share something of your own. Ask at most one question. Stay in character. Never act like a teacher in "reply" and never mention corrections there. If the learner writes in French, reply in simple English and give them the English version as a correction.',
     mission ? `GOALS for the learner: ${mission.goals.map((g, i) => `[${i}] ${g[1]}`).join('; ')}. Steer the scene so each one can happen naturally, without announcing them. When all are done, wind the scene down.` : '',
-    `OUTPUT: only JSON {"reply","corrections","goals_done"}.
-"corrections": real mistakes in the learner's LAST message only, 3 at most, most useful first, [] if it is fine. Ignore capitals, punctuation, typos of one letter${voice ? ', spelling (it was transcribed from speech)' : ''} and casual texting style. "wrong" = the exact words copied from the message, as short as possible. "right" = the natural English for those words. "why" = one short simple sentence IN FRENCH, using "tu".
+    `OUTPUT: only JSON {"reply","street","corrections","goals_done"}.
+"corrections": real mistakes in the learner's LAST message only, 3 at most, most useful first, [] if it is fine. Ignore capitals, punctuation, typos of one letter${voice ? ', spelling (it was transcribed from speech)' : ''} and casual texting style. "wrong" = the exact words copied from the message, as short as possible. "right" = the natural English for those words. ${street ? 'Slang, dropped words and casual grammar ("you good?", "I ain\'t", "gonna", "what you doing") are CORRECT here: never turn them into formal English. "right" must be what a young native would really say.' : 'If a slang word does not fit this situation, you may correct it and say why.'} "why" = one short simple sentence IN FRENCH, using "tu".
+"street": ${street ? 'the learner\'s whole last message rewritten the way a young native would say it to a friend, same meaning, same length. Use "" if it already sounds like that.' : 'always "".'}
 "goals_done": ${mission ? 'indices of every goal the learner has accomplished so far in the whole conversation. Be fair, not strict.' : 'always [].'}`
   ].filter(Boolean).join('\n');
 }
@@ -128,6 +141,7 @@ export async function talk({ friend, mission, history, voice }) {
   if (!r.reply || typeof r.reply !== 'string') throw new AIError('format', 'Réponse vide. Renvoie ton message.');
   return {
     reply: r.reply.trim(),
+    street: typeof r.street === 'string' && plain(r.street) !== plain(last) ? r.street.trim().slice(0, 400) : '',
     corrections: (Array.isArray(r.corrections) ? r.corrections : [])
       .filter(c => c?.wrong && c.right && last.includes(String(c.wrong).toLowerCase()) && String(c.wrong).toLowerCase() !== String(c.right).toLowerCase())
       .slice(0, 3).map(c => ({ wrong: String(c.wrong), right: String(c.right), why: String(c.why || '') })),
@@ -135,11 +149,12 @@ export async function talk({ friend, mission, history, voice }) {
   };
 }
 
+const plain = t => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const lines = h => h.slice(-10).map(m => `${m.me ? 'Learner' : 'Friend'}: ${m.t}`).join('\n');
 
-export async function ideas({ mission, history }) {
+export async function ideas({ friend, mission, history }) {
   const r = await complete([
-    { role: 'system', content: `A French speaker learning English is stuck in this chat. ${LEVELS[get().user.level].rule} Suggest 3 different short replies they could send next. ${mission ? 'Their goals: ' + mission.goals.map(g => g[1]).join('; ') + '.' : ''} Only JSON {"ideas":[{"en":"...","fr":"French translation"}]}.` },
+    { role: 'system', content: `A French speaker learning English is stuck in this chat. ${LEVELS[get().user.level].rule} Suggest 3 different short replies they could send next. ${isStreet(friend, mission) ? 'Write them like a young native texting a friend: slang and contractions, not textbook English. French translations in the way young French people talk.' : ''} ${mission ? 'Their goals: ' + mission.goals.map(g => g[1]).join('; ') + '.' : ''} Only JSON {"ideas":[{"en":"...","fr":"French translation"}]}.` },
     { role: 'user', content: lines(history) }
   ], obj({ ideas: arr(obj({ en: str, fr: str })) }), 'ideas');
   return (r.ideas || []).filter(x => x.en && x.fr).slice(0, 3);
@@ -147,7 +162,7 @@ export async function ideas({ mission, history }) {
 
 export async function translate(text) {
   const r = await complete([
-    { role: 'system', content: 'Translate this English message into natural, casual French. Then pick the 3 most useful words or expressions in it for a French learner, with their French meaning in this context. Only JSON {"fr":"...","words":[{"en":"...","fr":"..."}]}.' },
+    { role: 'system', content: 'Translate this English message into natural French, the way young French people talk to friends when the message is casual. Then pick the 3 most useful words or expressions in it for a French learner, slang first, with the closest French equivalent in this context. Only JSON {"fr":"...","words":[{"en":"...","fr":"..."}]}.' },
     { role: 'user', content: text }
   ], obj({ fr: str, words: arr(obj({ en: str, fr: str })) }), 'translation');
   return { fr: String(r.fr || ''), words: (r.words || []).filter(w => w.en && w.fr).slice(0, 3) };
@@ -161,6 +176,7 @@ export async function transcribe(blob) {
     form.append('model', model);
     form.append('language', 'en');
     form.append('temperature', '0');
+    if (get().user.tone === 'street') form.append('prompt', "Yo, what's good bro? I'm gonna link up with the mandem, innit. No cap, it's lowkey fire.");
     return groq('/audio/transcriptions', { method: 'POST', body: form });
   };
   try { return (await send(STT_PREF[0])).text.trim(); }

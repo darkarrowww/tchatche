@@ -2,6 +2,7 @@ import * as S from './store.js';
 import * as AI from './ai.js';
 import * as V from './voice.js';
 import { FRIENDS, CHAPTERS, MISSIONS, LEVELS, getMission } from './content.js';
+import { SLANG, slangOfDay } from './slang.js';
 import { $, $$, esc, icon, avatar, toast, goalsList, fixes } from './ui.js';
 
 const app = $('#app');
@@ -23,7 +24,7 @@ const begin = c => {
 async function turn(c, voice) {
   const ch = S.chat(c.id), me = ch.msgs.at(-1);
   const r = await AI.talk({ friend: c.friend, mission: c.mission, history: ch.msgs, voice });
-  me.fix = r.corrections;
+  me.fix = r.corrections; me.alt = r.street;
   ch.msgs.push({ t: r.reply });
   if (ch.msgs.length > 200) ch.msgs.splice(0, ch.msgs.length - 200);
   if (!voice) S.today().msgs++;
@@ -80,6 +81,7 @@ const views = {
           ${step(st.call, 3, `call/${m.id}`, `Appeler ${f.name}`, `${Math.min(2, Math.floor(d.call / 60))} min sur 2`)}
         </ol>
         <a class="btn wide" href="#${nextHref}">${all ? 'Continuer à parler' : d.msgs || d.call || d.review ? 'Continuer' : 'Commencer'}</a></section>
+      ${s.user.tone === 'street' ? (([en, fr, ex, where]) => `<section><h2>L'expression du jour</h2><div class="row"><div class="g"><h3 lang="en"><span class="hl">${esc(en)}</span></h3><p>${esc(fr)}</p><p lang="en">${esc(ex)}</p></div>${speakBtn(ex, where === 'UK' ? 'kemi' : 'dex')}</div><a class="link" href="#slang" style="display:inline-block">Voir tout l'argot</a></section>`)(slangOfDay()) : ''}
       <section><h2>Discuter librement</h2><div class="friends" style="margin-top:14px">${Object.entries(FRIENDS).map(([id, x]) => `<a href="#chat/${id}">${avatar(id)}${x.name}</a>`).join('')}</div></section>`);
   },
 
@@ -116,6 +118,13 @@ const views = {
       ${c.mission ? `<section><h2>${esc(c.mission.title)}</h2>${goalsList(c.mission.goals, S.chat(id).goals)}</section>` : ''}
       <section><h2>À retenir</h2>${bad.length ? `<ul class="phr">${bad.flatMap(m => m.fix).slice(-20).reverse().map(x => `<li><div><b lang="en"><s class="soft" style="font-weight:400">${esc(x.wrong)}</s> <span class="hl" style="font-size:1em">${esc(x.right)}</span></b><span>${esc(x.why)}</span></div>${speakBtn(x.right, c.friend)}</li>`).join('')}</ul>` : '<p class="soft">Aucune correction pour l\'instant.</p>'}</section>
       <div class="actions two"><a class="btn" href="#mission/${nx.id}">Mission suivante</a><a class="btn alt" href="#today">Retour à l'accueil</a></div>`);
+  },
+
+  slang() {
+    const has = en => S.get().words.some(w => w.en.toLowerCase() === en.toLowerCase());
+    page('', `${head('Argot', 'today')}<p class="soft">Comment les jeunes parlent vraiment, avec l'équivalent chez nous. UK, c'est surtout Londres. Entre potes seulement : pas avec un client ou un recruteur.</p>
+      ${SLANG.map(c => `<section><h2>${esc(c.title)}</h2><ul class="phr">${c.items.map(([en, fr, ex, where]) => `<li><div><b lang="en">${esc(en)}</b><span>${esc(fr)}</span><br><span lang="en">${esc(ex)}</span>${where === 'partout' ? '' : ` <span>(${esc(where)})</span>`}</div>${speakBtn(ex, where === 'UK' ? 'kemi' : 'dex')}<button class="icon" data-w="${esc(en)}" data-f="${esc(fr)}" aria-label="${has(en) ? 'Déjà dans ton carnet' : `Ajouter ${esc(en)} au carnet`}" ${has(en) ? 'disabled' : ''}>${icon(has(en) ? 'check' : 'plus')}</button></li>`).join('')}</ul></section>`).join('')}`);
+    $$('[data-w]').forEach(b => b.onclick = () => { S.addWord(b.dataset.w, b.dataset.f); b.disabled = true; b.innerHTML = icon('check'); toast('Dans ton carnet'); });
   },
 
   notebook() {
@@ -189,7 +198,7 @@ const views = {
       return h;
     };
     const bubble = (x, i) => x.me
-      ? `<div class="msg me"><div class="bub" lang="en">${marked(x)}</div>${x.fix ? (x.fix.length ? fixes(x.fix) : '<p class="fine">Rien à corriger</p>') : ''}</div>`
+      ? `<div class="msg me"><div class="bub" lang="en">${marked(x)}</div>${x.fix ? (x.fix.length ? fixes(x.fix) : '<p class="fine">Rien à corriger</p>') : ''}${x.alt ? `<div class="alt"><span>Entre potes</span><b lang="en">${esc(x.alt)}</b><button class="icon" data-say="${esc(x.alt)}" data-who="${c.friend}" aria-label="Écouter la version entre potes">${icon('ear')}</button></div>` : ''}</div>`
       : `<div class="msg"><div class="bub" lang="en">${esc(x.t)}</div><div class="tools"><button data-say="${esc(x.t)}" data-who="${c.friend}">${icon('ear')}Écouter</button><button data-tr="${i}">${icon('lang')}Traduire</button></div></div>`;
     const draw = extra => {
       log.innerHTML = ch.msgs.map(bubble).join('') + (extra || '')
@@ -246,7 +255,7 @@ const views = {
       if (busy || b.disabled) return;
       b.disabled = true; box.hidden = false; box.innerHTML = '<p class="soft small">Je cherche des idées</p>';
       try {
-        const list = await AI.ideas({ mission: m, history: ch.msgs });
+        const list = await AI.ideas({ friend: c.friend, mission: m, history: ch.msgs });
         box.innerHTML = list.map(x => `<button type="button" data-idea="${esc(x.en)}"><b lang="en">${esc(x.en)}</b><span>${esc(x.fr)}</span></button>`).join('') || '<p class="soft small">Pas d\'idée cette fois. Réessaie.</p>';
         $$('[data-idea]', box).forEach(x => x.onclick = () => { ta.value = x.dataset.idea; size(); box.hidden = true; ta.focus(); });
       } catch (err) { box.hidden = true; toast(err.message); } finally { b.disabled = false; }
@@ -287,7 +296,7 @@ const views = {
     const them = () => { const x = [...ch.msgs].reverse().find(q => !q.me); return x ? x.t : ''; };
     const paint = () => {
       const me = [...ch.msgs].reverse().find(q => q.me);
-      subs.innerHTML = started ? `${set.subtitles ? `${me ? `<p class="you" lang="en">${esc(me.t)}</p>` : ''}` : ''}${me?.fix?.length ? fixes(me.fix.slice(0, 1)) : ''}${set.subtitles ? `<p class="them" lang="en">${esc(them())}</p>` : ''}` : '<p class="soft">Mets tes écouteurs si tu peux. Parle normalement, avec des fautes, c\'est le but.</p>';
+      subs.innerHTML = started ? `${set.subtitles ? `${me ? `<p class="you" lang="en">${esc(me.t)}</p>` : ''}` : ''}${me?.fix?.length ? fixes(me.fix.slice(0, 1)) : ''}${me?.alt ? `<p class="small"><span class="soft">Entre potes :</span> <b lang="en">${esc(me.alt)}</b></p>` : ''}${set.subtitles ? `<p class="them" lang="en">${esc(them())}</p>` : ''}` : '<p class="soft">Mets tes écouteurs si tu peux. Parle normalement, avec des fautes, c\'est le but.</p>';
       if (m) $('#cg').innerHTML = goalsList(m.goals, ch.goals);
     };
     const pause = text => { paused = true; mode('idle', text); };
@@ -383,6 +392,7 @@ const views = {
       <section><label class="field"><span>Ton prénom</span><input type="text" id="nm" value="${esc(s.user.name)}" autocomplete="given-name"></label></section>
       <section><fieldset class="themes"><legend>Affichage</legend>${[['auto', 'Auto'], ['light', 'Clair'], ['dark', 'Sombre']].map(([k, n]) => `<label>${icon(k)}${n}<input class="sr" type="radio" name="th" value="${k}" ${k === s.theme ? 'checked' : ''}></label>`).join('')}</fieldset><p class="soft small" style="margin-top:8px">Auto suit le réglage de ton téléphone.</p></section>
       <section><fieldset><legend>Ton niveau</legend>${Object.entries(LEVELS).map(([k, l]) => opt('lv', k, s.user.level, l.name, l.hint)).join('')}</fieldset></section>
+      <section><fieldset><legend>Ton anglais</legend>${opt('tn', 'street', s.user.tone, 'Comme les jeunes', 'Argot, raccourcis, vraie façon de parler entre potes. Les scènes pro restent propres.')}${opt('tn', 'classic', s.user.tone, 'Classique', 'Anglais courant, sans argot.')}</fieldset></section>
       <section class="sect"><h2>IA</h2><p>${s.ai.mode === 'groq' ? 'Branchée sur Groq.' : s.ai.mode === 'local' ? `IA locale (${AI.LOCAL_MODEL}).` : 'Pas encore branchée.'}</p><div id="md"></div><a class="btn alt" href="#connect">${s.ai.mode === 'none' ? 'Brancher l\'IA' : 'Changer'}</a></section>
       <section class="sect"><fieldset><legend>Voix de tes amis</legend>${opt('vo', 'device', v.out, 'Voix de l\'appareil', 'Immédiate. La qualité dépend de ton téléphone.')}${opt('vo', 'kokoro', v.out, 'Kokoro', 'Open source, une voix par personnage. Environ 90 Mo à télécharger, lente sur un petit téléphone.')}</fieldset>
         <p class="note" id="vn" role="status"></p>
@@ -394,6 +404,7 @@ const views = {
         <button class="link" id="rs">Tout effacer</button></section>`);
     $('#nm').onchange = e => { s.user.name = e.target.value.trim().slice(0, 30); S.save(); };
     $$('[name=th]').forEach(r => r.onchange = () => { s.theme = r.value; S.save(); paintTheme(); });
+    $$('[name=tn]').forEach(r => r.onchange = () => { s.user.tone = r.value; S.save(); });
     $$('[name=lv]').forEach(r => r.onchange = () => { s.user.level = r.value; S.save(); });
     $('#rt').onchange = e => { v.rate = +e.target.value; S.save(); };
     $('#hf').onchange = e => { v.handsFree = e.target.checked; S.save(); };
@@ -424,7 +435,7 @@ const views = {
   welcome() {
     const s = S.get();
     page('', `<div class="hero">${Object.keys(FRIENDS).map(avatar).join('')}</div>
-      <div><h1>Apprends l'anglais en parlant</h1><p style="margin-top:12px">Tu écris ou tu appelles, on te répond comme un pote. Tes fautes passent au <span class="hl">surligneur</span>, sans couper la conversation.</p></div>
+      <div><h1>L'anglais que les jeunes parlent</h1><p style="margin-top:12px">Pas celui du collège. Tu écris ou tu appelles, on te répond comme un pote. Tes fautes passent au <span class="hl">surligneur</span>, sans couper la conversation.</p></div>
       <form id="w"><label class="field"><span>Ton prénom</span><input type="text" name="n" autocomplete="given-name" maxlength="30" value="${esc(s.user.name)}"></label>
       <fieldset style="margin-top:22px"><legend>Ton anglais aujourd'hui</legend>${Object.entries(LEVELS).map(([k, l]) => `<label class="opt"><input type="radio" name="l" value="${k}" ${k === s.user.level ? 'checked' : ''}><span><b>${l.name}</b><span>${l.hint}</span></span></label>`).join('')}</fieldset>
       <button class="btn wide" style="margin-top:22px">C'est parti</button></form>`);
@@ -450,7 +461,7 @@ function route() {
   if (!Object.hasOwn(views, name)) return go('today');
   views[name](arg);
   if (name !== 'chat') scrollTo(0, 0);
-  document.title = `${{ today: 'Aujourd\'hui', friends: 'Parler', program: 'Programme', notebook: 'Carnet', settings: 'Réglages', connect: 'Brancher l\'IA' }[name] || (getMission(arg)?.title ?? FRIENDS[arg]?.name ?? 'Tchatche')} · Tchatche`;
+  document.title = `${{ today: 'Aujourd\'hui', friends: 'Parler', program: 'Programme', notebook: 'Carnet', slang: 'Argot', settings: 'Réglages', connect: 'Brancher l\'IA' }[name] || (getMission(arg)?.title ?? FRIENDS[arg]?.name ?? 'Tchatche')} · Tchatche`;
 }
 addEventListener('hashchange', route);
 addEventListener('pagehide', () => S.save());

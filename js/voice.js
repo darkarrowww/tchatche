@@ -29,13 +29,18 @@ export async function preload(kind, onProgress) {
 
 /* Audio partagé, débloqué par un geste (obligatoire sur iPhone) */
 let ctx;
+const session = type => { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch { /* Safari seulement */ } };
 export function unlock() {
   ctx ??= new (window.AudioContext || window.webkitAudioContext)();
   if (ctx.state !== 'running') ctx.resume();
-  if ('speechSynthesis' in window && !speechSynthesis.speaking) {
-    const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u);
-  }
   return ctx;
+}
+/* Au début d'un appel : un premier mot muet pendant le geste, sinon l'iPhone refuse les suivants. */
+export function unlockSpeech() {
+  unlock();
+  if (get().voice.out !== 'device' || !('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance('hi'); u.volume = 0; u.rate = 2; u.lang = 'en-US';
+  speechSynthesis.speak(u);
 }
 
 /* Parler */
@@ -49,16 +54,19 @@ function pickVoice(f) {
     + (/enhanced|premium|natural|google/i.test(v.name) ? 1 : 0);
   return all.sort((a, b) => score(b) - score(a))[0];
 }
-let current = null;
+let current = null, alive = null;
+const busy = () => speechSynthesis.speaking || speechSynthesis.pending;
 export function hush() {
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  if ('speechSynthesis' in window && busy()) speechSynthesis.cancel();
   current?.(); current = null;
 }
 const SPOKEN = { ngl: 'not gonna lie', rn: 'right now', fr: 'for real', idk: "I don't know", tbh: 'to be honest', omg: 'oh my god', wyd: 'what you doing', imo: 'in my opinion', btw: 'by the way', lol: '', lmao: '' };
 const clean = t => t.replace(/\b(ngl|rn|fr|idk|tbh|omg|wyd|imo|btw|lol|lmao)\b/gi, m => SPOKEN[m.toLowerCase()]).replace(/[\p{Extended_Pictographic}\u200d\ufe0f*_~`]/gu, '').replace(/\s+/g, ' ').trim();
 
 export async function say(text, friend, { slow = false } = {}) {
+  const cut = 'speechSynthesis' in window && busy();
   hush();
+  session(live ? 'play-and-record' : 'playback');
   text = clean(text);
   if (!text) return;
   const f = FRIENDS[friend] || FRIENDS.june;
@@ -78,14 +86,27 @@ export async function say(text, friend, { slow = false } = {}) {
     return;
   }
   if (!('speechSynthesis' in window)) throw new AIError('voice', 'Ce navigateur n\'a pas de voix. Active la voix Kokoro dans les réglages.');
-  await new Promise(done => {
-    const u = new SpeechSynthesisUtterance(text);
-    const v = pickVoice(f);
-    if (v) u.voice = v;
-    u.lang = v?.lang || f.accent; u.rate = speed;
-    const guard = setTimeout(done, 4000 + text.length * 130 / speed);
-    const end = () => { clearTimeout(guard); done(); };
-    u.onend = u.onerror = end; current = end;
+  /* Un cancel() suivi aussitôt d'un speak() est ignoré par plusieurs téléphones : on ne patiente que dans ce cas. */
+  if (cut) await new Promise(r => setTimeout(r, 120));
+  if (stopped) return;
+  let r = await utter(text, f, speed, pickVoice(f));
+  if (r === 'silent') r = await utter(text, f, speed, null);
+  if (r === 'silent') throw new AIError('voice', 'Ton appareil n\'a lancé aucune voix. Active Kokoro dans Réglages, « Voix de tes amis ».');
+}
+/** Lance une phrase. Renvoie 'silent' si la voix ne démarre jamais, sinon 'ok'. */
+function utter(text, f, speed, voice) {
+  return new Promise(done => {
+    const u = alive = new SpeechSynthesisUtterance(text);
+    if (voice) u.voice = voice;
+    u.lang = voice?.lang || f.accent; u.rate = speed;
+    let guard, over = false;
+    const finish = r => { if (over) return; over = true; clearTimeout(guard); clearTimeout(start); if (alive === u) alive = null; done(r); };
+    const start = setTimeout(() => { speechSynthesis.cancel(); setTimeout(() => finish('silent'), 120); }, 3000);
+    u.onstart = () => { clearTimeout(start); guard = setTimeout(() => finish('ok'), 4000 + text.length * 130 / speed); };
+    u.onend = () => finish('ok');
+    u.onerror = e => finish(['canceled', 'interrupted'].includes(e.error) ? 'ok' : 'silent');
+    current = () => finish('ok');
+    speechSynthesis.resume();
     speechSynthesis.speak(u);
   });
 }
@@ -101,11 +122,14 @@ function play(samples, rate) {
 }
 
 /* Écouter */
+let live = 0;
 export class Recorder {
   async open() {
+    session('play-and-record');
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new AIError('mic', 'Ce navigateur ne donne pas accès au micro.');
     try { this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
     catch (e) { throw new AIError('mic', e?.name === 'NotFoundError' ? 'Aucun micro détecté.' : 'Le micro est bloqué. Autorise-le pour ce site dans ton navigateur.'); }
+    live++;
     const c = unlock();
     this.node = c.createAnalyser(); this.node.fftSize = 1024;
     this.src = c.createMediaStreamSource(this.stream); this.src.connect(this.node);
@@ -139,7 +163,7 @@ export class Recorder {
       rec.start(250);
     });
   }
-  close() { this.cancel?.(); this.src?.disconnect(); this.stream?.getTracks().forEach(t => t.stop()); this.stream = null; }
+  close() { if (this.stream) live--; this.cancel?.(); this.src?.disconnect(); this.stream?.getTracks().forEach(t => t.stop()); this.stream = null; }
 }
 
 const NOISE = /^(thank you\.?|thanks for watching[.!]?|you|\.|bye\.?|\[.*\]|\(.*\))$/i;

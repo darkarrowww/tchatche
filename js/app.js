@@ -47,7 +47,7 @@ const isDark = () => { const t = S.get().theme; return t === 'dark' || (t !== 'l
 function paintTheme() {
   const d = isDark();
   document.documentElement.dataset.theme = d ? 'dark' : 'light';
-  $('meta[name=theme-color]').content = d ? '#0F1528' : '#F2F5FB';
+  $('meta[name=theme-color]').content = d ? '#0B0A0A' : '#F6F5F5';
   const b = $('#theme');
   if (b) { b.innerHTML = icon(d ? 'light' : 'dark'); b.setAttribute('aria-label', d ? 'Passer en mode clair' : 'Passer en mode sombre'); }
 }
@@ -337,7 +337,7 @@ const views = {
     };
     btn.onclick = async () => {
       if (!started) {
-        V.unlock(); btn.disabled = true; st.textContent = 'J\'ouvre le micro';
+        V.unlockSpeech(); btn.disabled = true; st.textContent = 'J\'ouvre le micro';
         try { rec = new V.Recorder(); await rec.open(); }
         catch (e) { btn.disabled = false; st.textContent = e.message; return; }
         if (!alive) return rec.close();
@@ -448,10 +448,18 @@ const views = {
   }
 };
 
-function listen(text, who) { V.unlock(); V.say(text, who).catch(e => toast(e.message)); }
+let playing = 0;
+async function listen(text, who, btn) {
+  const n = ++playing;
+  $$('.playing').forEach(b => b.classList.remove('playing'));
+  btn?.classList.add('playing');
+  if (S.get().voice.out === 'kokoro') V.unlock();
+  try { await V.say(text, who); } catch (e) { toast(e.message); }
+  if (n === playing) btn?.classList.remove('playing');
+}
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-say]');
-  if (b) listen(b.dataset.say, b.dataset.who);
+  if (b) listen(b.dataset.say, b.dataset.who, b);
 });
 
 function route() {

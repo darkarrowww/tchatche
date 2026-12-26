@@ -29,4 +29,6 @@ export function toast(msg) {
 }
 export const goalsList = (goals, done) => `<ul class="goals">${goals.map((g, i) =>
   `<li class="${done.includes(i) ? 'ok' : ''}"><span class="box">${icon('check')}</span><span>${esc(g[0])}${done.includes(i) ? '<span class="sr"> (réussi)</span>' : ''}</span></li>`).join('')}</ul>`;
+/** Mots dits en français : la note discrète « comment ça se dit ». */
+export const missing = (list, who) => (list || []).map(x => `<div class="mot"><p><span>${esc(x.fr)}</span><b lang="en">${esc(x.en)}</b></p><button class="icon" data-say="${esc(x.en)}" data-who="${who}" aria-label="Écouter : ${esc(x.en)}">${icon('ear')}</button></div>`).join('');
 export const fixes = list => list.map(c => `<details class="fix"><summary><s>${esc(c.wrong)}</s> <b><span class="hl">${esc(c.right)}</span></b></summary><p>${esc(c.why)}</p></details>`).join('');

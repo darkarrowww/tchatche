@@ -11,6 +11,7 @@ Apprendre l'anglais en parlant : par message ou au téléphone, avec des personn
 - 24 missions en 6 chapitres, avec 3 objectifs à réussir dans chacune.
 - Discussion libre avec Maya, Dex, June, Arthur et Kemi.
 - Tes fautes sont surlignées dans tes messages, avec la bonne version et une explication en français.
+- S'il te manque un mot, dis-le en français : une note te donne l'anglais, à l'écrit comme en appel.
 - Un carnet d'expressions à répétition espacée.
 
 ## Les IA utilisées

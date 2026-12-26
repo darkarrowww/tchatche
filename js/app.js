@@ -4,7 +4,7 @@ import * as V from './voice.js';
 import { FRIENDS, CHAPTERS, MISSIONS, LEVELS, getMission } from './content.js';
 import { clipFor } from './clips.js';
 import { SLANG, slangOfDay } from './slang.js';
-import { $, $$, esc, icon, avatar, toast, goalsList, fixes } from './ui.js';
+import { $, $$, esc, icon, avatar, toast, goalsList, fixes, missing } from './ui.js';
 
 const app = $('#app');
 const go = h => { location.hash = h; };
@@ -25,7 +25,9 @@ const trim = ch => { if (ch.msgs.length > 200) ch.msgs.splice(0, ch.msgs.length 
 /** Range corrections et objectifs. Renvoie true si la mission vient d'être réussie. */
 function applyNotes(c, me, r) {
   const ch = S.chat(c.id);
-  me.fix = r.corrections; me.alt = r.street;
+  me.fix = r.corrections; me.alt = r.street; me.fr = r.french;
+  /* Ce qui a manqué en anglais part au carnet : c'est exactement ce qu'il faut réviser. */
+  r.french.filter(x => x.fr.length < 60).forEach(x => S.addWord(x.en, x.fr));
   if (!c.mission) return false;
   ch.goals = [...new Set([...ch.goals, ...r.goals])];
   if (ch.goals.length !== c.mission.goals.length || ch.won) return false;
@@ -114,10 +116,12 @@ const views = {
   recap(id) {
     const c = ctxOf(id); if (!c) return go('today');
     const mine = (S.get().chats[id]?.msgs || []).filter(m => m.me), bad = mine.filter(m => m.fix?.length);
+    const words = mine.flatMap(m => m.fr || []).slice(-20).reverse();
     const nx = S.nextMission();
     page('', `${head('Ton bilan', c.mission ? `mission/${id}` : 'friends')}
-      <p>${mine.length} message${mine.length > 1 ? 's' : ''} en anglais avec ${c.f.name}, dont ${mine.length - bad.length} sans rien à corriger.</p>
+      <p>${mine.length} message${mine.length > 1 ? 's' : ''} en anglais avec ${c.f.name}, dont ${mine.filter(m => !m.fix?.length && !m.fr?.length).length} sans rien à corriger.</p>
       ${c.mission ? `<section><h2>${esc(c.mission.title)}</h2>${goalsList(c.mission.goals, S.chat(id).goals)}</section>` : ''}
+      ${words.length ? `<section><h2>Les mots qui te manquaient</h2><p class="soft">Ils sont dans ton carnet.</p>${missing(words, c.friend)}</section>` : ''}
       <section><h2>À retenir</h2>${bad.length ? `<ul class="phr">${bad.flatMap(m => m.fix).slice(-20).reverse().map(x => `<li><div><b lang="en"><s class="soft" style="font-weight:400">${esc(x.wrong)}</s> <span class="hl" style="font-size:1em">${esc(x.right)}</span></b><span>${esc(x.why)}</span></div>${speakBtn(x.right, c.friend)}</li>`).join('')}</ul>` : '<p class="soft">Aucune correction pour l\'instant.</p>'}</section>
       <div class="actions two"><a class="btn" href="#mission/${nx.id}">Mission suivante</a><a class="btn alt" href="#today">Retour à l'accueil</a></div>`);
   },
@@ -184,7 +188,7 @@ const views = {
     app.innerHTML = `<div class="chat"><header class="bar"><a class="icon" href="#${m ? `mission/${id}` : 'friends'}" aria-label="Retour">${icon('back')}</a>${avatar(c.friend)}<div class="g"><h2 style="font-size:1.1rem">${c.f.name}</h2><p>${m ? esc(m.title) : c.f.city}</p></div><a class="icon" href="#recap/${id}" aria-label="Mes corrections">${icon('text')}</a><a class="icon" href="#call/${id}" aria-label="Appeler ${c.f.name}">${icon('phone')}</a></header>
       ${m ? '<details class="goalbar"><summary></summary><div id="gl"></div></details>' : ''}
       <div class="log" id="log" role="log" aria-live="polite" tabindex="0" aria-label="Conversation"></div><div class="ideas" id="ideas" hidden></div>
-      <form class="compose" id="f"><button type="button" class="icon" id="help" aria-label="Je suis bloqué, donne-moi des idées">${icon('help')}</button><textarea id="t" rows="1" lang="en" placeholder="Écris en anglais" aria-label="Ton message" autocapitalize="sentences"></textarea><button type="button" class="icon" id="mic" aria-label="Dicter un message">${icon('mic')}</button><button class="icon send" aria-label="Envoyer">${icon('send')}</button></form></div>`;
+      <form class="compose" id="f"><button type="button" class="icon" id="help" aria-label="Je suis bloqué, donne-moi des idées">${icon('help')}</button><textarea id="t" rows="1" lang="en" placeholder="Écris ton message" aria-label="Ton message" autocapitalize="sentences"></textarea><button type="button" class="icon" id="mic" aria-label="Dicter un message">${icon('mic')}</button><button class="icon send" aria-label="Envoyer">${icon('send')}</button></form></div>`;
     const log = $('#log'), ta = $('#t'), mic = $('#mic');
     const goals = () => {
       if (!m) return;
@@ -200,7 +204,7 @@ const views = {
       return h;
     };
     const bubble = (x, i) => x.me
-      ? `<div class="msg me"><div class="bub" lang="en">${marked(x)}</div>${x.fix ? (x.fix.length ? fixes(x.fix) : '<p class="fine">Rien à corriger</p>') : ''}${x.alt ? `<div class="alt"><span>Entre potes</span><b lang="en">${esc(x.alt)}</b><button class="icon" data-say="${esc(x.alt)}" data-who="${c.friend}" aria-label="Écouter la version entre potes">${icon('ear')}</button></div>` : ''}</div>`
+      ? `<div class="msg me"><div class="bub" lang="en">${marked(x)}</div>${missing(x.fr, c.friend)}${x.fix ? (x.fix.length ? fixes(x.fix) : x.fr?.length ? '' : '<p class="fine">Rien à corriger</p>') : ''}${x.alt ? `<div class="alt"><span>Entre potes</span><b lang="en">${esc(x.alt)}</b><button class="icon" data-say="${esc(x.alt)}" data-who="${c.friend}" aria-label="Écouter la version entre potes">${icon('ear')}</button></div>` : ''}</div>`
       : `<div class="msg"><div class="bub" lang="en">${esc(x.t)}</div><div class="tools"><button data-say="${esc(x.t)}" data-who="${c.friend}">${icon('ear')}Écouter</button><button data-tr="${i}">${icon('lang')}Traduire</button></div></div>`;
     const draw = extra => {
       log.innerHTML = ch.msgs.map(bubble).join('') + (extra || '')
@@ -248,7 +252,7 @@ const views = {
         if (!alive) return;
         if (text) { ta.value = (ta.value + ' ' + text).trim(); size(); ta.focus(); } else toast('Je n\'ai rien entendu. Réessaie plus près du micro.');
       } catch (e) { rec?.close(); toast(e.message); }
-      finally { recording = false; mic.disabled = false; mic.classList.remove('rec'); mic.innerHTML = icon('mic'); mic.setAttribute('aria-label', 'Dicter un message'); ta.placeholder = 'Écris en anglais'; }
+      finally { recording = false; mic.disabled = false; mic.classList.remove('rec'); mic.innerHTML = icon('mic'); mic.setAttribute('aria-label', 'Dicter un message'); ta.placeholder = 'Écris ton message'; }
     };
     $('#help').onclick = async e => {
       const box = $('#ideas'), b = e.currentTarget;
@@ -303,8 +307,8 @@ const views = {
     const paint = () => {
       const last = [...ch.msgs].reverse().find(q => q.me);
       const you = mine || last?.t || '';
-      subs.innerHTML = call ? `${set.subtitles && you ? `<p class="you" lang="en">${esc(you)}</p>` : ''}${!mine && last?.fix?.length ? fixes(last.fix.slice(0, 1)) : ''}${!mine && last?.alt ? `<p class="small"><span class="soft">Entre potes :</span> <b lang="en">${esc(last.alt)}</b></p>` : ''}${set.subtitles && said ? `<p class="them" lang="en">${esc(said)}</p>` : ''}`
-        : '<p class="soft">Parle normalement, avec des fautes, c\'est le but. Tu peux lui couper la parole. Avec des écouteurs, c\'est encore mieux.</p>';
+      subs.innerHTML = call ? `${set.subtitles && you ? `<p class="you" lang="en">${esc(you)}</p>` : ''}${!mine ? missing(last?.fr, c.friend) : ''}${!mine && last?.fix?.length ? fixes(last.fix.slice(0, 1)) : ''}${!mine && last?.alt ? `<p class="small"><span class="soft">Entre potes :</span> <b lang="en">${esc(last.alt)}</b></p>` : ''}${set.subtitles && said ? `<p class="them" lang="en">${esc(said)}</p>` : ''}`
+        : '<p class="soft">Parle normalement, avec des fautes, c\'est le but. S\'il te manque un mot, dis-le en français : la traduction s\'affiche ici. Tu peux aussi lui couper la parole.</p>';
       if (m) $('#cg').innerHTML = goalsList(m.goals, ch.goals);
     };
     const clock = () => {

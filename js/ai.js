@@ -3,7 +3,8 @@ import { FRIENDS, LEVELS, PRO } from './content.js';
 
 const GROQ = 'https://api.groq.com/openai/v1';
 const CHAT_PREF = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
-const HINT = "Yo, what's good bro? I'm gonna link up with the mandem, innit. No cap, it's lowkey fire.";
+/* Exemple bilingue : sans lui, Whisper traduit en silence les mots dits en français. */
+const HINT = "Yo, so I was at the, euh, le marché with my boys, and I lost mes clés, bro. Comment on dit ça ? Je sais plus. I was trop content, no cap, it was lowkey fire.";
 const STT_PREF = ['whisper-large-v3-turbo', 'whisper-large-v3'];
 export const LOCAL_MODEL = 'Qwen3.5-2B';
 const WEBLLM = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/lib/index.js';
@@ -103,25 +104,28 @@ const obj = props => ({ type: 'object', properties: props, required: Object.keys
 const arr = items => ({ type: 'array', items });
 const NOTES = obj({
   street: str,
+  french: arr(obj({ fr: str, en: str })),
   corrections: arr(obj({ wrong: str, right: str, why: str })),
   goals_done: arr({ type: 'integer' })
 });
 const TURN = obj({
   reply: str,
   street: str,
+  french: arr(obj({ fr: str, en: str })),
   corrections: arr(obj({ wrong: str, right: str, why: str })),
   goals_done: arr({ type: 'integer' })
 });
 
 const SLANG_BY = {
-  maya: 'London youth English: innit, bruv, peak, bare, safe, fam, mad, jokes, long, "you good?", "what you saying"',
-  kemi: 'London youth English with a music-scene flavour: wagwan, innit, peak, safe, fam, bare, vibes, "it slaps"',
+  maya: 'Chicago youth English: yo, bro, girl, for real, lowkey, bet, "I\'m dead", "that\'s wild", "you good?"',
+  kemi: 'London youth English, kept light and easy to follow: at most one London word per message (innit, peak, safe, wagwan), otherwise slang understood everywhere (bro, fire, vibe, "it slaps")',
   dex: 'New York youth English: yo, bro, bet, deadass, no cap, lowkey, "what\'s good", "I got you", mad (= very)',
   june: 'LA youth English: y\'all, lowkey, fire, for real, bet, "I\'m dead", "say less", vibe'
 };
-const review = (street, mission, voice) => `OUTPUT: only JSON {"reply","street","corrections","goals_done"}.
-"corrections": real mistakes in the learner's LAST message only, 3 at most, most useful first, [] if it is fine. Ignore capitals, punctuation, typos of one letter${voice ? ', spelling (it was transcribed from speech)' : ''} and casual texting style. "wrong" = the exact words copied from the message, as short as possible. "right" = the natural English for those words. ${street ? 'Slang, dropped words and casual grammar ("you good?", "I ain\'t", "gonna", "what you doing") are CORRECT here: never turn them into formal English. "right" must be what a young native would really say.' : 'If a slang word does not fit this situation, you may correct it and say why.'} "why" = one short simple sentence IN FRENCH, using "tu".
-"street": ${street ? 'the learner\'s whole last message rewritten the way a young native would say it to a friend, same meaning, same length. Use "" if it already sounds like that.' : 'always "".'}
+const review = (street, mission, voice) => `OUTPUT: only JSON {"reply","street","french","corrections","goals_done"}.
+"french": every French word or phrase in the learner's LAST message, [] if there is none. "fr" = the exact French words copied from the message, grouped as the phrase the learner was missing. "en" = how to say it in this sentence, natural${street ? ' for young people' : ''}. A whole French sentence is one item. Skip fillers (euh, ben) and asides like "comment on dit", names, and words English also uses (café, cliché). Also include a French word wrongly anglicised, like "fatigued" for tired.
+"corrections": other real mistakes in the learner's LAST message only, never about the French words, 3 at most, most useful first, [] if it is fine. Ignore capitals, punctuation, typos of one letter${voice ? ', spelling (it was transcribed from speech)' : ''} and casual texting style. "wrong" = the exact words copied from the message, as short as possible. "right" = the natural English for those words. ${street ? 'Slang, dropped words and casual grammar ("you good?", "I ain\'t", "gonna", "what you doing") are CORRECT here: never turn them into formal English. "right" must be what a young native would really say.' : 'If a slang word does not fit this situation, you may correct it and say why.'} "why" = one short simple sentence IN FRENCH, using "tu".
+"street": ${street ? 'the learner\'s whole last message rewritten the way a young native would say it to a friend, same meaning, same length, French parts put into English. Use "" if it already sounds like that.' : 'always "".'}
 "goals_done": ${mission ? 'indices of every goal the learner has accomplished so far in the whole conversation. Be fair, not strict.' : 'always [].'}`;
 export const isStreet = (friend, mission) => get().user.tone === 'street' && friend !== 'arthur' && !PRO.includes(mission?.id);
 
@@ -137,7 +141,7 @@ function system(friend, mission, voice, spoken = false) {
     voice
       ? 'STYLE: This is a phone call. 1 or 2 short spoken sentences. No emoji, no lists, no symbols, no texting abbreviations.'
       : 'STYLE: Text like a friend. 1 to 3 short sentences, at most one emoji and not every time.',
-    'React to what they said before anything else, and share something of your own. Ask at most one question. Stay in character. Never act like a teacher in "reply" and never mention corrections there. If the learner writes in French, reply in simple English and give them the English version as a correction.',
+    'React to what they said before anything else, and share something of your own. Ask at most one question. Stay in character. Never act like a teacher in "reply" and never mention corrections there. The learner may drop French words or whole French sentences when they lack the English. You understand French perfectly: just answer the meaning, in English, as if nothing happened. Never translate, correct or comment on it. You may naturally reuse the English word in your answer.',
     mission ? `GOALS for the learner: ${mission.goals.map((g, i) => `[${i}] ${g[1]}`).join('; ')}. Steer the scene so each one can happen naturally, without announcing them. When all are done, wind the scene down.` : '',
     spoken ? 'OUTPUT: only the words you say out loud, as plain text. No JSON, no quotes, no stage directions.' : review(street, mission, voice)
   ].filter(Boolean).join('\n');
@@ -157,6 +161,9 @@ function notes(r, said, mission) {
   const last = said.toLowerCase();
   return {
     street: typeof r.street === 'string' && plain(r.street) !== plain(last) ? r.street.trim().slice(0, 400) : '',
+    french: (Array.isArray(r.french) ? r.french : [])
+      .filter(x => x?.fr && x.en && last.includes(String(x.fr).toLowerCase()) && plain(String(x.fr)) !== plain(String(x.en)))
+      .slice(0, 4).map(x => ({ fr: String(x.fr).trim(), en: String(x.en).trim() })),
     corrections: (Array.isArray(r.corrections) ? r.corrections : [])
       .filter(c => c?.wrong && c.right && last.includes(String(c.wrong).toLowerCase()) && String(c.wrong).toLowerCase() !== String(c.right).toLowerCase())
       .slice(0, 3).map(c => ({ wrong: String(c.wrong), right: String(c.right), why: String(c.why || '') })),
@@ -256,10 +263,10 @@ export async function transcribe(blob, signal) {
     form.append('model', model);
     form.append('language', 'en');
     form.append('temperature', '0');
-    if (get().user.tone === 'street') form.append('prompt', HINT);
+    form.append('prompt', HINT);
     try {
       const text = (await groq('/audio/transcriptions', { method: 'POST', body: form, signal })).text.trim();
-      return plain(HINT).includes(plain(text)) && text.length > 12 ? '' : text;
+      return plain(HINT).includes(plain(text)) && text.length > 40 ? '' : text;
     } catch (e) { if (signal?.aborted || ['key', 'net'].includes(e.kind)) throw e; err = e; rest(model, e.kind === 'limit' ? 429 : 500); }
   }
   throw err;

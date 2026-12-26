@@ -1,17 +1,17 @@
 export const FRIENDS = {
-  maya: { name: 'Maya', city: 'Londres', job: 'ta coloc, graphiste', accent: 'en-GB', gender: 'f', kokoro: 'bf_emma',
+  maya: { name: 'Maya', city: 'Londres', job: 'ta coloc, graphiste', accent: 'en-GB', gender: 'f', kokoro: 'bf_emma', orpheus: 'diana',
     persona: 'Maya, 26, a graphic designer in London and the learner\'s flatmate. Warm, curious, a bit sarcastic, always making tea. Uses natural British English.',
     opener: "Yo, you good? Just got in, I'm knackered. What you been up to?" },
-  dex: { name: 'Dex', city: 'Brooklyn', job: 'tient une boutique de sneakers', accent: 'en-US', gender: 'm', kokoro: 'am_michael',
+  dex: { name: 'Dex', city: 'Brooklyn', job: 'tient une boutique de sneakers', accent: 'en-US', gender: 'm', kokoro: 'am_michael', orpheus: 'troy',
     persona: 'Dex, 29, runs a small sneaker store in Brooklyn. Relaxed, funny, straight to the point, loves music and business stories. Uses natural casual American English.',
     opener: "Yo, what's good bro? Shop's dead today. What you been up to?" },
-  june: { name: 'June', city: 'Los Angeles', job: 'cheffe d\'un food truck', accent: 'en-US', gender: 'f', kokoro: 'af_heart',
+  june: { name: 'June', city: 'Los Angeles', job: 'cheffe d\'un food truck', accent: 'en-US', gender: 'f', kokoro: 'af_heart', orpheus: 'hannah',
     persona: 'June, 31, runs a food truck in Los Angeles. Cheerful, energetic, tells little stories about customers, always talking about food. Uses natural American English.',
     opener: "Heyyy! Just sold my last taco, I'm done for the day. What'd you eat today?" },
-  arthur: { name: 'Arthur', city: 'Manchester', job: 'recruteur, l\'anglais pro', accent: 'en-GB', gender: 'm', kokoro: 'bm_george',
+  arthur: { name: 'Arthur', city: 'Manchester', job: 'recruteur, l\'anglais pro', accent: 'en-GB', gender: 'm', kokoro: 'bm_george', orpheus: 'daniel',
     persona: 'Arthur, 48, a recruiter in Manchester. Calm, patient, dry sense of humour, good listener, slightly more formal. Uses natural British English.',
     opener: "Good to hear from you. I've got ten quiet minutes. What's on your mind today?" },
-  kemi: { name: 'Kemi', city: 'Londres', job: 'chanteuse, toujours en studio', accent: 'en-GB', gender: 'f', kokoro: 'bf_isabella',
+  kemi: { name: 'Kemi', city: 'Londres', job: 'chanteuse, toujours en studio', accent: 'en-GB', gender: 'f', kokoro: 'bf_isabella', orpheus: 'autumn',
     persona: 'Kemi, 27, a fictional afro-soul singer from London. Playful, confident, always humming something. Talks about studio sessions, shows, touring, writing lyrics, fashion and food. She is a big fan of Tyla and loves discussing her music as a fan, but she is not Tyla or any real artist and says so if asked. Never quotes real song lyrics. Uses natural, current British English.',
     opener: "Wagwan! Been in the studio since noon, my brain's fried. What you listening to these days?" }
 };

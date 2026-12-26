@@ -2,6 +2,7 @@ import * as S from './store.js';
 import * as AI from './ai.js';
 import * as V from './voice.js';
 import { FRIENDS, CHAPTERS, MISSIONS, LEVELS, getMission } from './content.js';
+import { clipFor } from './clips.js';
 import { SLANG, slangOfDay } from './slang.js';
 import { $, $$, esc, icon, avatar, toast, goalsList, fixes } from './ui.js';
 
@@ -337,7 +338,7 @@ const views = {
     };
     btn.onclick = async () => {
       if (!started) {
-        V.unlockSpeech(); btn.disabled = true; st.textContent = 'J\'ouvre le micro';
+        V.unlock(); V.prime(); btn.disabled = true; st.textContent = 'J\'ouvre le micro';
         try { rec = new V.Recorder(); await rec.open(); }
         catch (e) { btn.disabled = false; st.textContent = e.message; return; }
         if (!alive) return rec.close();
@@ -394,7 +395,7 @@ const views = {
       <section><fieldset><legend>Ton niveau</legend>${Object.entries(LEVELS).map(([k, l]) => opt('lv', k, s.user.level, l.name, l.hint)).join('')}</fieldset></section>
       <section><fieldset><legend>Ton anglais</legend>${opt('tn', 'street', s.user.tone, 'Comme les jeunes', 'Argot, raccourcis, vraie façon de parler entre potes. Les scènes pro restent propres.')}${opt('tn', 'classic', s.user.tone, 'Classique', 'Anglais courant, sans argot.')}</fieldset></section>
       <section class="sect"><h2>IA</h2><p>${s.ai.mode === 'groq' ? 'Branchée sur Groq.' : s.ai.mode === 'local' ? `IA locale (${AI.LOCAL_MODEL}).` : 'Pas encore branchée.'}</p><div id="md"></div><a class="btn alt" href="#connect">${s.ai.mode === 'none' ? 'Brancher l\'IA' : 'Changer'}</a></section>
-      <section class="sect"><fieldset><legend>Voix de tes amis</legend>${opt('vo', 'device', v.out, 'Voix de l\'appareil', 'Immédiate. La qualité dépend de ton téléphone.')}${opt('vo', 'kokoro', v.out, 'Kokoro', 'Open source, une voix par personnage. Environ 90 Mo à télécharger, lente sur un petit téléphone.')}</fieldset>
+      <section class="sect"><fieldset><legend>Voix de tes amis</legend>${opt('vo', 'auto', v.out, 'Automatique', 'Conseillé. Vraies voix enregistrées, et voix Groq pour les réponses en direct.')}${opt('vo', 'device', v.out, 'Voix de l\'appareil', 'Pour les réponses en direct. La qualité dépend de ton téléphone.')}${opt('vo', 'kokoro', v.out, 'Kokoro', 'Open source, une voix par personnage. Environ 90 Mo à télécharger, lente sur un petit téléphone.')}</fieldset>
         <p class="note" id="vn" role="status"></p>
         <label class="field"><span>Vitesse de parole</span><select id="rt">${[[0.75, 'Lente'], [0.95, 'Normale'], [1.1, 'Rapide']].map(([n, t]) => `<option value="${n}" ${n === v.rate ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <button class="btn alt" data-say="Hey! This is how I sound. Pretty good, right?" data-who="maya">${icon('ear')}Écouter un essai</button>
@@ -410,12 +411,12 @@ const views = {
     $('#hf').onchange = e => { v.handsFree = e.target.checked; S.save(); };
     $$('[name=vo]').forEach(r => r.onchange = async () => {
       const n = $('#vn');
-      if (r.value === 'device') { v.out = 'device'; S.save(); n.textContent = ''; return; }
+      if (r.value !== 'kokoro') { v.out = r.value; S.save(); n.textContent = ''; return; }
       n.className = 'note'; n.textContent = 'Téléchargement de Kokoro';
       try {
         await V.preload('tts', p => { n.textContent = `Téléchargement de Kokoro : ${Math.round(p * 100)} %`; });
         v.out = 'kokoro'; S.save(); n.className = 'note good'; n.textContent = 'Kokoro est prêt.';
-      } catch (e) { n.className = 'note bad'; n.textContent = e.message; $('[name=vo][value=device]') && ($('[name=vo][value=device]').checked = true); }
+      } catch (e) { n.className = 'note bad'; n.textContent = e.message; v.out = 'auto'; S.save(); if ($('[name=vo][value=auto]')) $('[name=vo][value=auto]').checked = true; }
     });
     $('#ex').onclick = () => {
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([S.exportData()], { type: 'application/json' }));
@@ -453,7 +454,7 @@ async function listen(text, who, btn) {
   const n = ++playing;
   $$('.playing').forEach(b => b.classList.remove('playing'));
   btn?.classList.add('playing');
-  if (S.get().voice.out === 'kokoro') V.unlock();
+  if (!clipFor(text)) V.prime();
   try { await V.say(text, who); } catch (e) { toast(e.message); }
   if (n === playing) btn?.classList.remove('playing');
 }

@@ -19,7 +19,7 @@ Apprendre l'anglais en parlant : par message ou au téléphone, avec des personn
 | --- | --- | --- |
 | Conversation | GPT-OSS 120B ou 20B | Qwen3.5 2B via WebLLM |
 | Écoute | Whisper large v3 turbo | Whisper base |
-| Voix | Voix de l'appareil ou Kokoro | Voix de l'appareil ou Kokoro |
+| Voix | Kokoro (enregistrée) et Orpheus en direct | Kokoro |
 
 La clé Groq est saisie par chaque utilisateur et reste dans son navigateur. Elle n'est jamais dans ce dépôt.
 

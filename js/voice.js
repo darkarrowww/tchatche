@@ -1,6 +1,7 @@
 import { get } from './store.js';
 import { FRIENDS } from './content.js';
-import { transcribe as groqSTT, AIError } from './ai.js';
+import { transcribe as groqSTT, speech as groqTTS, AIError } from './ai.js';
+import { clipFor } from './clips.js';
 
 /* Moteurs locaux */
 let worker, seq = 0;
@@ -35,12 +36,55 @@ export function unlock() {
   if (ctx.state !== 'running') ctx.resume();
   return ctx;
 }
-/* Au début d'un appel : un premier mot muet pendant le geste, sinon l'iPhone refuse les suivants. */
-export function unlockSpeech() {
-  unlock();
-  if (get().voice.out !== 'device' || !('speechSynthesis' in window)) return;
-  const u = new SpeechSynthesisUtterance('hi'); u.volume = 0; u.rate = 2; u.lang = 'en-US';
-  speechSynthesis.speak(u);
+/* Tout le son passe par un seul lecteur <audio>. L'iPhone le lit comme de la musique,
+   et une fois lancé par un geste il accepte les phrases suivantes. */
+const player = new Audio();
+player.preload = 'auto';
+const SILENCE = 'data:audio/wav;base64,UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YRAAAACAgICAgICAgICAgICAgICA';
+/** À appeler pendant un appui, quand le son ne sera prêt que plus tard. */
+export function prime() {
+  session(live ? 'play-and-record' : 'playback');
+  player.src = SILENCE;
+  player.play().catch(() => {});
+  if (get().voice.out === 'device' && 'speechSynthesis' in window) {
+    const u = new SpeechSynthesisUtterance('hi'); u.volume = 0; u.rate = 2; u.lang = 'en-US';
+    speechSynthesis.speak(u);
+  }
+}
+/** Lit un fichier jusqu'au bout. Rejette si le téléphone refuse ou si la lecture n'avance pas. */
+function playUrl(url, rate = 1) {
+  return new Promise((ok, no) => {
+    let over = false;
+    const finish = err => {
+      if (over) return; over = true;
+      clearInterval(watch); player.onended = player.onerror = null;
+      err ? no(err) : ok();
+    };
+    const t0 = Date.now(); let last = 0, moved = t0;
+    const watch = setInterval(() => {
+      if (player.currentTime !== last) { last = player.currentTime; moved = Date.now(); }
+      if (Date.now() - moved > 6000) { player.pause(); finish(new AIError('voice', 'Le son reste bloqué.')); }
+    }, 250);
+    player.onended = () => finish();
+    player.onerror = () => finish(new AIError('voice', 'Le fichier audio ne se charge pas.'));
+    current = () => { player.pause(); finish(); };
+    player.src = url;
+    player.playbackRate = player.defaultPlaybackRate = rate;
+    player.play().catch(e => { if (e.name !== 'AbortError') finish(new AIError('voice', 'Le téléphone a bloqué le son. Appuie encore une fois.')); });
+  });
+}
+async function playBlob(blob, rate) {
+  const url = URL.createObjectURL(blob);
+  try { await playUrl(url, rate); } finally { URL.revokeObjectURL(url); }
+}
+function wav(samples, rate) {
+  const b = new DataView(new ArrayBuffer(44 + samples.length * 2));
+  const w = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); b.setUint32(4, 36 + samples.length * 2, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true);
+  b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, rate, true); b.setUint32(28, rate * 2, true);
+  b.setUint16(32, 2, true); b.setUint16(34, 16, true); w(36, 'data'); b.setUint32(40, samples.length * 2, true);
+  samples.forEach((x, i) => b.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x)) * 32767, true));
+  return new Blob([b], { type: 'audio/wav' });
 }
 
 /* Parler */
@@ -63,35 +107,58 @@ export function hush() {
 const SPOKEN = { ngl: 'not gonna lie', rn: 'right now', fr: 'for real', idk: "I don't know", tbh: 'to be honest', omg: 'oh my god', wyd: 'what you doing', imo: 'in my opinion', btw: 'by the way', lol: '', lmao: '' };
 const clean = t => t.replace(/\b(ngl|rn|fr|idk|tbh|omg|wyd|imo|btw|lol|lmao)\b/gi, m => SPOKEN[m.toLowerCase()]).replace(/[\p{Extended_Pictographic}\u200d\ufe0f*_~`]/gu, '').replace(/\s+/g, ' ').trim();
 
-export async function say(text, friend, { slow = false } = {}) {
+const chunks = (t, max) => (t.match(/[^.!?]+[.!?]*\s*/g) || [t]).flatMap(p => {
+  const out = []; let line = '';
+  for (const w of p.trim().split(' ')) { if ((line + ' ' + w).length > max) { out.push(line); line = w; } else line = line ? line + ' ' + w : w; }
+  return [...out, line].filter(Boolean);
+});
+let groqOff = 0;
+export const SAMPLE = 'Hey! This is how I sound. Pretty good, right?';
+
+/** Ordre : voix enregistrée, puis moteur choisi, puis voix de l'appareil. */
+export async function say(text, friend) {
   const cut = 'speechSynthesis' in window && busy();
   hush();
-  session(live ? 'play-and-record' : 'playback');
-  text = clean(text);
-  if (!text) return;
-  const f = FRIENDS[friend] || FRIENDS.june;
-  const speed = get().voice.rate * (slow ? 0.75 : 1);
+  const f = FRIENDS[friend] || FRIENDS.june, { out, rate } = get().voice;
   let stopped = false;
   current = () => { stopped = true; };
-  if (get().voice.out === 'kokoro') {
-    const parts = text.match(/[^.!?]+[.!?]*\s*/g) || [text];
-    const jobs = parts.map(p => ask('say', { text: p, voice: f.kokoro, speed }));
+  const guard = () => { if (!stopped) current = () => { stopped = true; }; return stopped; };
+  const chain = async (parts, make, speed) => {
+    const jobs = parts.map(make);
     jobs.forEach(j => j.catch(() => {}));
     for (const job of jobs) {
-      const { audio, rate } = await job;
+      const blob = await job;
       if (stopped) return;
-      await play(audio, rate);
+      const stop = playBlob(blob, speed), halt = current;
+      current = () => { stopped = true; halt?.(); };
+      await stop;
       if (stopped) return;
     }
-    return;
+  };
+  session(live ? 'play-and-record' : 'playback');
+
+  const clip = text === SAMPLE && out !== 'auto' ? null : clipFor(text);
+  if (clip) {
+    try { return await playUrl(clip, rate / 0.95); } catch { if (guard()) return; }
   }
-  if (!('speechSynthesis' in window)) throw new AIError('voice', 'Ce navigateur n\'a pas de voix. Active la voix Kokoro dans les réglages.');
+  text = clean(text);
+  if (!text) return;
+  if (out === 'kokoro') {
+    return chain(chunks(text, 300), async p => { const r = await ask('say', { text: p, voice: f.kokoro, speed: rate }); return wav(r.audio, r.rate); }, 1);
+  }
+  if (out === 'auto' && get().ai.mode === 'groq' && Date.now() > groqOff) {
+    try { return await chain(chunks(text, 190), p => groqTTS(p, f.orpheus), rate / 0.95); }
+    catch (e) { groqOff = Date.now() + (e.kind === 'limit' ? 6e4 : 36e5); if (guard()) return; }
+  }
+  if (!('speechSynthesis' in window)) throw new AIError('voice', 'Aucune voix disponible ici. Active Kokoro dans les réglages.');
   /* Un cancel() suivi aussitôt d'un speak() est ignoré par plusieurs téléphones : on ne patiente que dans ce cas. */
   if (cut) await new Promise(r => setTimeout(r, 120));
   if (stopped) return;
-  let r = await utter(text, f, speed, pickVoice(f));
-  if (r === 'silent') r = await utter(text, f, speed, null);
-  if (r === 'silent') throw new AIError('voice', 'Ton appareil n\'a lancé aucune voix. Active Kokoro dans Réglages, « Voix de tes amis ».');
+  let r = await utter(text, f, rate, pickVoice(f));
+  if (r === 'silent') r = await utter(text, f, rate, null);
+  if (r === 'silent') throw new AIError('voice', groqOff > Date.now()
+    ? 'La voix Groq ne répond pas. Vérifie dans ta console Groq si Orpheus demande une validation, ou active Kokoro dans les réglages.'
+    : 'Ton appareil n\'a lancé aucune voix. Active Kokoro dans Réglages, « Voix de tes amis ».');
 }
 /** Lance une phrase. Renvoie 'silent' si la voix ne démarre jamais, sinon 'ok'. */
 function utter(text, f, speed, voice) {
@@ -110,17 +177,6 @@ function utter(text, f, speed, voice) {
     speechSynthesis.speak(u);
   });
 }
-function play(samples, rate) {
-  return new Promise(done => {
-    const c = unlock(), b = c.createBuffer(1, samples.length, rate), s = c.createBufferSource();
-    b.copyToChannel(samples, 0); s.buffer = b; s.connect(c.destination);
-    const flag = current;
-    s.onended = done;
-    current = () => { flag?.(); try { s.stop(); } catch {} done(); };
-    s.start();
-  });
-}
-
 /* Écouter */
 let live = 0;
 export class Recorder {

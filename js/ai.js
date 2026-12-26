@@ -168,6 +168,19 @@ export async function translate(text) {
   return { fr: String(r.fr || ''), words: (r.words || []).filter(w => w.en && w.fr).slice(0, 3) };
 }
 
+/** Voix Orpheus (modèle ouvert) chez Groq, 200 caractères au plus. Renvoie un WAV. */
+export async function speech(text, voice) {
+  let r;
+  try {
+    r = await fetch(`${GROQ}/audio/speech`, {
+      method: 'POST', headers: { Authorization: `Bearer ${get().ai.key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'canopylabs/orpheus-v1-english', voice, input: text, response_format: 'wav' }), signal: AbortSignal.timeout(20000)
+    });
+  } catch { throw new AIError('net', 'Pas de réponse. Vérifie ta connexion.'); }
+  if (!r.ok) throw explain(r.status);
+  return new Blob([await r.arrayBuffer()], { type: 'audio/wav' });
+}
+
 export async function transcribe(blob) {
   const ext = /mp4|m4a|aac/.test(blob.type) ? 'm4a' : /ogg/.test(blob.type) ? 'ogg' : 'webm';
   const send = model => {

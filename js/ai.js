@@ -1,0 +1,168 @@
+import { get } from './store.js';
+import { FRIENDS, LEVELS } from './content.js';
+
+const GROQ = 'https://api.groq.com/openai/v1';
+const CHAT_PREF = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
+const STT_PREF = ['whisper-large-v3-turbo', 'whisper-large-v3'];
+export const LOCAL_MODEL = 'Qwen3.5-2B';
+const WEBLLM = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/lib/index.js';
+
+export class AIError extends Error { constructor(kind, msg) { super(msg); this.kind = kind; } }
+export const ready = () => { const a = get().ai; return a.mode === 'local' || (a.mode === 'groq' && !!a.key); };
+export const canRunLocal = async () => {
+  try { return !!(navigator.gpu && await navigator.gpu.requestAdapter()); } catch { return false; }
+};
+
+function explain(status) {
+  if (status === 401) return new AIError('key', 'Ta clé Groq est refusée. Vérifie-la dans les réglages.');
+  if (status === 429) return new AIError('limit', 'Limite gratuite atteinte pour l\'instant. Attends une minute, puis renvoie.');
+  if (status === 404) return new AIError('model', 'Ce modèle n\'existe plus chez Groq. Choisis-en un autre dans les réglages.');
+  return new AIError('server', `L'IA n'a pas répondu (erreur ${status}). Réessaie.`);
+}
+async function groq(path, opts, key = get().ai.key) {
+  let r;
+  try {
+    r = await fetch(GROQ + path, { ...opts, headers: { ...opts?.headers, Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(45000) });
+  } catch { throw new AIError('net', 'Pas de réponse. Vérifie ta connexion et réessaie.'); }
+  if (!r.ok) throw explain(r.status);
+  return r.json();
+}
+
+/** Teste une clé et renvoie les modèles de conversation disponibles. */
+export async function checkKey(key) {
+  const ids = (await groq('/models', {}, key)).data.map(m => m.id);
+  const chat = ids.filter(id => !/whisper|orpheus|guard|tts|safeguard/i.test(id));
+  chat.sort((a, b) => rank(a) - rank(b));
+  if (!chat.length) throw new AIError('model', 'Aucun modèle de conversation disponible avec cette clé.');
+  return chat;
+}
+const rank = id => { const i = CHAT_PREF.indexOf(id); return i < 0 ? 99 : i; };
+
+/* IA locale (WebGPU) */
+let engine = null, loading = null;
+export const localLoaded = () => !!engine;
+export function loadLocal(onProgress = () => {}) {
+  if (engine) return Promise.resolve(engine);
+  return (loading ??= (async () => {
+    const adapter = navigator.gpu && await navigator.gpu.requestAdapter();
+    if (!adapter) throw new AIError('gpu', 'Ce navigateur ne peut pas faire tourner l\'IA en local. Utilise Groq.');
+    const lib = await import(WEBLLM);
+    const quant = adapter.features.has('shader-f16') ? 'q4f16_1' : 'q4f32_1';
+    engine = await lib.CreateMLCEngine(`${LOCAL_MODEL}-${quant}-MLC`, { initProgressCallback: p => onProgress(p.progress) });
+    return engine;
+  })().catch(e => { throw e instanceof AIError ? e : new AIError('gpu', 'Le chargement de l\'IA locale a échoué. Recharge la page ou passe par Groq.'); })
+    .finally(() => { loading = null; }));
+}
+
+async function complete(messages, schema, name) {
+  const { mode, model } = get().ai;
+  if (mode === 'local') {
+    const e = await loadLocal();
+    const r = await e.chat.completions.create({
+      messages, temperature: 0.7, max_tokens: 500,
+      response_format: { type: 'json_object', schema: JSON.stringify(schema) },
+      extra_body: { enable_thinking: false }
+    });
+    return parse(r.choices[0].message.content);
+  }
+  const send = id => {
+    const oss = id.includes('gpt-oss');
+    return groq('/chat/completions', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: id, messages, temperature: 0.7, max_completion_tokens: 1400,
+        ...(oss ? { reasoning_effort: 'low' } : {}),
+        response_format: oss ? { type: 'json_schema', json_schema: { name, strict: true, schema } } : { type: 'json_object' }
+      })
+    });
+  };
+  const first = model || CHAT_PREF[0];
+  let r;
+  try { r = await send(first); }
+  catch (e) {
+    const backup = CHAT_PREF.find(id => id !== first);
+    if (!['limit', 'model', 'server'].includes(e.kind)) throw e;
+    r = await send(backup);
+  }
+  return parse(r.choices?.[0]?.message?.content);
+}
+function parse(text) {
+  try { return JSON.parse(String(text).replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^[^{]*/, '').replace(/[^}]*$/, '')); }
+  catch { throw new AIError('format', 'Réponse illisible. Renvoie ton message.'); }
+}
+
+const str = { type: 'string' };
+const obj = props => ({ type: 'object', properties: props, required: Object.keys(props), additionalProperties: false });
+const arr = items => ({ type: 'array', items });
+const TURN = obj({
+  reply: str,
+  corrections: arr(obj({ wrong: str, right: str, why: str })),
+  goals_done: arr({ type: 'integer' })
+});
+
+function system(friend, mission, voice) {
+  const f = FRIENDS[friend], { user } = get();
+  return [
+    `You are ${f.persona} You are talking with ${user.name || 'a friend'}, a French speaker learning English.`,
+    mission ? `SCENE: ${mission.scene}` : 'There is no scene: this is a free chat between friends. Follow the learner\'s topics.',
+    `LANGUAGE: ${LEVELS[user.level].rule} Always reply in English.`,
+    voice
+      ? 'STYLE: This is a phone call. 1 or 2 short spoken sentences. No emoji, no lists, no symbols.'
+      : 'STYLE: Text like a friend. 1 to 3 short sentences, at most one emoji and not every time.',
+    'React to what they said before anything else, and share something of your own. Ask at most one question. Stay in character. Never act like a teacher in "reply" and never mention corrections there. If the learner writes in French, reply in simple English and give them the English version as a correction.',
+    mission ? `GOALS for the learner: ${mission.goals.map((g, i) => `[${i}] ${g[1]}`).join('; ')}. Steer the scene so each one can happen naturally, without announcing them. When all are done, wind the scene down.` : '',
+    `OUTPUT: only JSON {"reply","corrections","goals_done"}.
+"corrections": real mistakes in the learner's LAST message only, 3 at most, most useful first, [] if it is fine. Ignore capitals, punctuation, typos of one letter${voice ? ', spelling (it was transcribed from speech)' : ''} and casual texting style. "wrong" = the exact words copied from the message, as short as possible. "right" = the natural English for those words. "why" = one short simple sentence IN FRENCH, using "tu".
+"goals_done": ${mission ? 'indices of every goal the learner has accomplished so far in the whole conversation. Be fair, not strict.' : 'always [].'}`
+  ].filter(Boolean).join('\n');
+}
+
+export async function talk({ friend, mission, history, voice }) {
+  const local = get().ai.mode === 'local';
+  const messages = [
+    { role: 'system', content: system(friend, mission, voice) },
+    ...history.slice(local ? -8 : -14).map(m => ({ role: m.me ? 'user' : 'assistant', content: m.t }))
+  ];
+  const r = await complete(messages, TURN, 'turn');
+  const last = history.at(-1).t.toLowerCase();
+  if (!r.reply || typeof r.reply !== 'string') throw new AIError('format', 'Réponse vide. Renvoie ton message.');
+  return {
+    reply: r.reply.trim(),
+    corrections: (Array.isArray(r.corrections) ? r.corrections : [])
+      .filter(c => c?.wrong && c.right && last.includes(String(c.wrong).toLowerCase()) && String(c.wrong).toLowerCase() !== String(c.right).toLowerCase())
+      .slice(0, 3).map(c => ({ wrong: String(c.wrong), right: String(c.right), why: String(c.why || '') })),
+    goals: (Array.isArray(r.goals_done) ? r.goals_done : []).filter(i => Number.isInteger(i) && mission && i >= 0 && i < mission.goals.length)
+  };
+}
+
+const lines = h => h.slice(-10).map(m => `${m.me ? 'Learner' : 'Friend'}: ${m.t}`).join('\n');
+
+export async function ideas({ mission, history }) {
+  const r = await complete([
+    { role: 'system', content: `A French speaker learning English is stuck in this chat. ${LEVELS[get().user.level].rule} Suggest 3 different short replies they could send next. ${mission ? 'Their goals: ' + mission.goals.map(g => g[1]).join('; ') + '.' : ''} Only JSON {"ideas":[{"en":"...","fr":"French translation"}]}.` },
+    { role: 'user', content: lines(history) }
+  ], obj({ ideas: arr(obj({ en: str, fr: str })) }), 'ideas');
+  return (r.ideas || []).filter(x => x.en && x.fr).slice(0, 3);
+}
+
+export async function translate(text) {
+  const r = await complete([
+    { role: 'system', content: 'Translate this English message into natural, casual French. Then pick the 3 most useful words or expressions in it for a French learner, with their French meaning in this context. Only JSON {"fr":"...","words":[{"en":"...","fr":"..."}]}.' },
+    { role: 'user', content: text }
+  ], obj({ fr: str, words: arr(obj({ en: str, fr: str })) }), 'translation');
+  return { fr: String(r.fr || ''), words: (r.words || []).filter(w => w.en && w.fr).slice(0, 3) };
+}
+
+export async function transcribe(blob) {
+  const ext = /mp4|m4a|aac/.test(blob.type) ? 'm4a' : /ogg/.test(blob.type) ? 'ogg' : 'webm';
+  const send = model => {
+    const form = new FormData();
+    form.append('file', blob, `voice.${ext}`);
+    form.append('model', model);
+    form.append('language', 'en');
+    form.append('temperature', '0');
+    return groq('/audio/transcriptions', { method: 'POST', body: form });
+  };
+  try { return (await send(STT_PREF[0])).text.trim(); }
+  catch (e) { if (['key', 'net'].includes(e.kind)) throw e; return (await send(STT_PREF[1])).text.trim(); }
+}

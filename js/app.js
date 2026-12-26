@@ -466,5 +466,5 @@ function route() {
 addEventListener('hashchange', route);
 addEventListener('pagehide', () => S.save());
 if ('speechSynthesis' in window) speechSynthesis.getVoices();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 route();

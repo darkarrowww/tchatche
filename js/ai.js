@@ -240,18 +240,31 @@ const lines = h => h.slice(-10).map(m => `${m.me ? 'Learner' : 'Friend'}: ${m.t}
 
 export async function ideas({ friend, mission, history }) {
   const r = await complete([
-    { role: 'system', content: `A French speaker learning English is stuck in this chat. ${LEVELS[get().user.level].rule} Suggest 3 different short replies they could send next. ${isStreet(friend, mission) ? 'Write them like a young native texting a friend: slang and contractions, not textbook English. French translations in the way young French people talk.' : ''} ${mission ? 'Their goals: ' + mission.goals.map(g => g[1]).join('; ') + '.' : ''} Only JSON {"ideas":[{"en":"...","fr":"French translation"}]}.` },
+    { role: 'system', content: `A French speaker learning English is stuck in this chat. ${LEVELS[get().user.level].rule} Suggest 3 different short replies they could send next. ${isStreet(friend, mission) ? 'Write them like a young native texting a friend: slang and contractions, not textbook English. French translations at the same slang level, the way young French people text (frérot, grave, de ouf, t\'es chaud), never textbook French.' : ''} ${mission ? 'Their goals: ' + mission.goals.map(g => g[1]).join('; ') + '.' : ''} Only JSON {"ideas":[{"en":"...","fr":"French translation"}]}.` },
     { role: 'user', content: lines(history) }
   ], obj({ ideas: arr(obj({ en: str, fr: str })) }), 'ideas');
   return (r.ideas || []).filter(x => x.en && x.fr).slice(0, 3);
 }
 
-export async function translate(text) {
+const FR_STREET = `Translate the English message into French EXACTLY as a young French person would text it to a friend. The French must sit at the same slang level as the English: slang stays slang, never cleaned up into textbook French.
+Rules: "tu" always. Spoken forms: drop "ne" ("je sais pas"), "t'es", "y'a", "chui" is too much. Use current French youth slang where the English uses slang: frérot, wesh, grave, de ouf, trop, chaud, carré, sans mentir, c'est une dinguerie, je suis mort, tranquille, ça dit quoi, t'inquiète. Never more vulgar than the original, no insults.
+Examples:
+"Yo, what's good bro? Shop's dead today." -> "Wesh frérot, ça dit quoi ? Y'a personne au shop aujourd'hui."
+"No cap, that track is fire." -> "Sans mentir, ce son c'est une dinguerie."
+"I'm dead tired, for real. You down to link up later?" -> "Je suis mort de fatigue, vraiment. T'es chaud qu'on se capte plus tard ?"
+"Bet, say less." -> "Carré, t'as tout dit."`;
+const FR_PLAIN = 'Translate the English message into natural everyday French, polite and clear, matching the tone of the message (use "vous" if the speaker is a professional talking to a customer or candidate).';
+
+/** Traduction dans le même registre que le message : argot pour argot. */
+export async function translate(text, { friend, mission } = {}) {
+  const street = isStreet(friend, mission);
   const r = await complete([
-    { role: 'system', content: 'Translate this English message into natural French, the way young French people talk to friends when the message is casual. Then pick the 3 most useful words or expressions in it for a French learner, slang first, with the closest French equivalent in this context. Only JSON {"fr":"...","words":[{"en":"...","fr":"..."}]}.' },
+    { role: 'system', content: `${street ? FR_STREET : FR_PLAIN}
+Then pick the 3 most useful words or expressions in it for a French learner${street ? ', slang first' : ''}, each with its closest French equivalent in this context, in the same register.
+Only JSON {"fr":"...","words":[{"en":"...","fr":"..."}]}.` },
     { role: 'user', content: text }
   ], obj({ fr: str, words: arr(obj({ en: str, fr: str })) }), 'translation');
-  return { fr: String(r.fr || ''), words: (r.words || []).filter(w => w.en && w.fr).slice(0, 3) };
+  return { v: 2, fr: String(r.fr || ''), words: (r.words || []).filter(w => w.en && w.fr).slice(0, 3) };
 }
 
 export async function transcribe(blob, signal) {

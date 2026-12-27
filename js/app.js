@@ -276,7 +276,8 @@ const views = {
       const x = ch.msgs[b.dataset.tr], out = document.createElement('div');
       out.className = 'trad'; out.textContent = 'Je traduis'; box.append(out);
       try {
-        x.tr ??= await AI.translate(x.t); S.save();
+        if (x.tr?.v !== 2) x.tr = await AI.translate(x.t, { friend: c.friend, mission: m });
+        S.save();
         out.innerHTML = `<p>${esc(x.tr.fr)}</p>${x.tr.words.map(k => `<button data-w="${esc(k.en)}" data-f="${esc(k.fr)}" aria-label="Ajouter ${esc(k.en)} au carnet"><span lang="en">${esc(k.en)}</span>&nbsp;: ${esc(k.fr)}</button>`).join('')}`;
       } catch (err) { out.remove(); toast(err.message); }
     };

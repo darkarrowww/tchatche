@@ -38,18 +38,6 @@ function applyNotes(c, me, r) {
   c.mission.phrases.forEach(([en, fr]) => S.addWord(en, fr));
   return true;
 }
-async function turn(c) {
-  const ch = S.chat(c.id), me = ch.msgs.at(-1);
-  const r = await AI.talk({ friend: c.friend, mission: c.mission, history: ch.msgs });
-  const won = applyNotes(c, me, r);
-  const mine = { t: r.reply, at: Date.now() };
-  ch.msgs.push(mine);
-  const pic = r.photo ? findPhoto(r.photo).then(img => { if (img) { mine.img = img; S.save(); } return img; }) : null;
-  trim(ch); S.today().msgs++;
-  if (!S.save()) toast('Mémoire du navigateur pleine : la suite ne sera pas gardée.');
-  return { ...r, won, pic };
-}
-
 /* Thème */
 const night = matchMedia('(prefers-color-scheme: dark)');
 const isDark = () => { const t = S.get().theme; return t === 'dark' || (t !== 'light' && night.matches); };
@@ -224,7 +212,7 @@ const views = {
     };
     const marked = x => {
       let h = esc(x.t);
-      for (const k of x.fix || []) {
+      for (const k of (x.fix || []).filter(k => !k.whole)) {
         const w = esc(k.wrong), i = h.toLowerCase().indexOf(w.toLowerCase());
         if (i >= 0 && !/<[^>]*$/.test(h.slice(0, i))) h = `${h.slice(0, i)}<mark class="hl">${h.slice(i, i + w.length)}</mark>${h.slice(i + w.length)}`;
       }
@@ -243,13 +231,31 @@ const views = {
     const ask = async () => {
       if (busy) return;
       busy = true; $('#ideas').hidden = true;
+      const at = ch.msgs.length - 1, me = ch.msgs[at], mine = { t: '', at: Date.now() };
+      let shown = false, box = null;
       draw('<div class="msg"><div class="bub wait" role="img" aria-label="Écrit"><i></i><i></i><i></i></div></div>');
       try {
-        const r = await turn(c);
+        for await (const bit of AI.reply({ friend: c.friend, mission: m, history: ch.msgs.slice(0, at + 1) })) {
+          if (!alive) return;
+          mine.t += bit;
+          if (!shown) { shown = true; ch.msgs.push(mine); draw(); box = $$('.msg:not(.me) .bub', log).at(-1); }
+          box.textContent = mine.t.replace(/\s*\[p[^\]]*\]?\s*$/i, '');
+          log.scrollTop = log.scrollHeight;
+        }
+        const tag = mine.t.match(/\[photo:\s*([^\]]+)\]\s*$/i);
+        mine.t = mine.t.replace(/\s*\[photo:[^\]]*\]?\s*$/i, '').trim();
+        if (!mine.t) throw new AI.AIError('format', 'Réponse vide. Renvoie ton message.');
+        trim(ch); S.today().msgs++;
+        if (!S.save()) toast('Mémoire du navigateur pleine : la suite ne sera pas gardée.');
         if (!alive) return;
-        draw(); V.warm(r.reply, c.friend); if (r.won) toast('Mission réussie');
-        r.pic?.then(img => img && alive && draw());
+        draw(); V.warm(mine.t, c.friend);
+        /* Relecture à part : elle n'a pas ralenti la réponse et ne peut plus la déformer. */
+        AI.analyse({ friend: c.friend, mission: m, history: ch.msgs.slice(0, at + 1), after: mine.t })
+          .then(r => { const won = applyNotes(c, me, r); S.save(); if (alive) { draw(); if (won) toast('Mission réussie'); } })
+          .catch(() => {});
+        if (tag) findPhoto(tag[1]).then(img => { if (img) { mine.img = img; S.save(); if (alive) draw(); } });
       } catch (e) {
+        if (shown) ch.msgs.splice(ch.msgs.indexOf(mine), 1);
         if (!alive) return;
         draw(`<div class="err" role="alert"><p>${esc(e.message)}</p><button class="link" id="retry">Réessayer</button>${['key', 'model', 'gpu'].includes(e.kind) ? '<br><a class="link" href="#connect">Ouvrir le branchement</a>' : ''}</div>`);
         $('#retry').onclick = ask;
@@ -372,7 +378,7 @@ const views = {
     /* Corrections calculées pendant que l'ami parle : elles n'attendent personne et ne bloquent rien. */
     const review = async at => {
       try {
-        const r = await AI.analyse({ friend: c.friend, mission: m, history: ch.msgs.slice(0, at + 1) });
+        const r = await AI.analyse({ friend: c.friend, mission: m, history: ch.msgs.slice(0, at + 1), voice: true });
         const won = applyNotes(c, ch.msgs[at], r);
         S.save(); if (!alive) return;
         paint(); if (won) toast('Mission réussie');

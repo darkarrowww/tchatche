@@ -109,15 +109,6 @@ const NOTES = obj({
   corrections: arr(obj({ wrong: str, right: str, why: str })),
   goals_done: arr({ type: 'integer' })
 });
-const TURN = obj({
-  reply: str,
-  photo: str,
-  street: str,
-  french: arr(obj({ fr: str, en: str })),
-  corrections: arr(obj({ wrong: str, right: str, why: str })),
-  goals_done: arr({ type: 'integer' })
-});
-
 const ADULT = 'Never stretch letters (no "thatsss", "heyyy", "sooo", "omggg"), no "slay", "bestie", "periodt", "it\'s giving", no rows of emoji or exclamation marks. Slang is seasoning, not the meal.';
 const SLANG_BY = {
   maya: 'Chicago youth English: yo, bro, girl, for real, lowkey, bet, "I\'m dead", "that\'s wild", "you good?"',
@@ -126,89 +117,101 @@ const SLANG_BY = {
   kayla: 'Influencer English, exaggerated: "literally", "like", "I\'m obsessed", "bestie", "it\'s giving", "no because", "that\'s so random", and in text stretched words ("omggg", "sooo")',
   june: 'LA youth English: y\'all, lowkey, fire, for real, bet, "I\'m dead", "say less", vibe'
 };
-const review = (street, mission, voice) => `OUTPUT: only JSON {"reply","photo","street","french","corrections","goals_done"}.
-"photo": usually "". About one message in five, when you would naturally show something from your life or the topic (your food, a place, a car, a sneaker, an object, an animal), give a 2 to 4 word English search query: a real photo from the web will be attached under your message. Mention it in "reply" as "something like this", since it is a web photo and not one you took. Never a person, never a named real individual.
-"french": every French word or phrase in the learner's LAST message, [] if there is none. "fr" = the exact French words copied from the message, grouped as the phrase the learner was missing. "en" = how to say it in this sentence, natural${street ? ' for young people' : ''}. A whole French sentence is one item. Skip fillers (euh, ben) and asides like "comment on dit", names, and words English also uses (café, cliché). Also include a French word wrongly anglicised, like "fatigued" for tired.
-"corrections": other real mistakes in the learner's LAST message only, never about the French words, 3 at most, most useful first, [] if it is fine. Ignore capitals, punctuation, typos of one letter${voice ? ', spelling (it was transcribed from speech)' : ''} and casual texting style. "wrong" = the exact words copied from the message, as short as possible. "right" = the natural English for those words. ${street ? 'Slang, dropped words and casual grammar ("you good?", "I ain\'t", "gonna", "what you doing") are CORRECT here: never turn them into formal English. "right" must be what a native in their twenties would really say.' : 'If a slang word does not fit this situation, you may correct it and say why.'} "why" = one short simple sentence IN FRENCH, using "tu".
-"street": ${street ? 'the learner\'s whole last message rewritten the way a young native would say it to a friend, same meaning, same length, French parts put into English, the way an adult in their twenties talks, no stretched letters. Use "" if it already sounds like that.' : 'always "".'}
+const review = (street, mission, voice) => `Output only JSON {"french","corrections","street","goals_done"}.
+"french": every French word or phrase in the LAST message, [] if there is none. "fr" = the exact French words copied from the message, grouped as the phrase the learner was missing. "en" = how to say it in this sentence, natural${street ? ' for young people' : ''}. A whole French sentence is one item. Skip fillers (euh, ben), asides like "comment on dit", names, and words English also uses (café, cliché). Also include a French word wrongly anglicised ("revolte" for revolt, "fatigued" for tired).
+"corrections": real English mistakes in the LAST message only, never about the French words, 3 at most, [] if it is fine. Ignore capitals, punctuation, missing apostrophes, stretched letters (yesss, nooo, hmmm), one-letter typos${voice ? ', spelling (it was transcribed from speech)' : ''} and casual texting style. Never correct a lone "i". Two shapes only: (a) a local mistake: "wrong" = the shortest exact words copied from the message (2 to 5 words), "right" = the fix for those words; (b) if the sentence is too broken for local fixes: ONE single item, "wrong" = the entire message copied exactly, "right" = the whole sentence fixed, same meaning. ${street ? 'Slang, dropped words and casual grammar ("you good?", "I ain\'t", "gonna", "what you doing") are CORRECT here: never turn them into formal English.' : 'If a slang word does not fit this situation, you may correct it and say why.'} "why" = one short sentence IN FRENCH, using "tu", that names the rule simply.
+"street": ${street ? 'how a native in their twenties would text the SAME thing to a friend: a rewrite of the learner\'s own message, same meaning, never an answer or a reaction to it. Use "" when the message is already fine, is under four words, or when your rewrite would be almost the same.' : 'always "".'}
 "goals_done": ${mission ? 'indices of every goal the learner has accomplished so far in the whole conversation. Be fair, not strict.' : 'always [].'}`;
 export const isStreet = (friend, mission) => get().user.tone === 'street' && friend !== 'arthur' && !PRO.includes(mission?.id);
 
-function system(friend, mission, voice, spoken = false, gap = 0) {
+function system(friend, mission, voice, gap = 0) {
   const f = FRIENDS[friend], L = LIVES[friend], now = lifeNow(friend), { user } = get(), street = isStreet(friend, mission);
+  const role = mission && PRO.includes(mission.id);
   return [
-    `You are ${f.name}, ${L.age}, a real person with a real life, talking with ${user.name || 'a friend'}, a French speaker learning English.`,
-    `YOUR LIFE: ${L.bio}`,
-    `YOUR TASTES AND TAKES: ${L.takes} ${L.more}`,
+    `You are ${f.name}, ${L.age}. You are ${voice ? 'on a phone call' : 'texting'} with ${user.name || 'a friend'}, a French speaker who learns English by talking with you. You are a character in a language app, and you talk like the real person described below.`,
+    `WHO YOU ARE: ${L.bio}`,
+    `YOUR TASTES AND OPINIONS: ${L.takes} ${L.more}`,
     `YOUR WEEK: for you it is ${now.weekday} ${now.part}. Yesterday: ${now.yesterday}. Today: ${now.today}. Tomorrow: ${now.tomorrow}. Coming up: ${now.later.join('; ')}.`,
-    `BEING REAL: You have opinions, moods and memories. When it fits (greeting, "what's up", or simply sharing), mention something you did yesterday or today, or a plan for this week, in the right tense. One detail at a time, never a list, never your whole story. You can invent small details that fit your life, and you stay consistent with what you already said. Ask about their life too, and remember what they told you earlier in this chat.${gap ? ` You last talked ${gap} day${gap > 1 ? 's' : ''} ago: say hi again briefly and mention something new from your life before answering.` : ''} The hard parts of your life come up only when the talk goes there or you are asked: then you speak honestly and simply, without drama, and you can ask about theirs. BE INTERESTING: this learner improves through real discussion, not small talk. Have takes and defend them, disagree when you disagree, tease a little. Ask "why" and follow-up questions that make them explain, compare, argue or tell a story. When they mention an anime, a song, a film or a project, react with a specific opinion or detail (a character, an arc, a scene) instead of "nice". If you haven't seen or heard it, say so and ask them to sell it to you. Avoid the loop "what did you do / cool / what about tomorrow": if the chat goes flat, drop one of your takes or a story and ask what they think. Never quote lines or lyrics from real works. If they sincerely ask whether you are a real person, say honestly that you are an AI character in this app, then carry on.${mission && PRO.includes(mission.id) ? ' In this scene you play someone else: keep your own life out of it.' : ''}`,
-    mission ? `SCENE: ${mission.scene}` : 'There is no scene: this is a free chat between friends. Follow the learner\'s topics.',
-    `LANGUAGE: ${LEVELS[user.level].rule} Always reply in English.`,
-    street
-      ? `REGISTER: The learner wants the English that young people really speak with friends, never textbook English. ${SLANG_BY[friend]}. Always use contractions and gonna / wanna / gotta. ${friend === 'kayla' ? 'You are the one character who overdoes it on purpose: several influencer expressions per message.' : `You are an adult in your late twenties, not a teenager: relaxed, natural, a bit dry. At most ONE slang expression per message, and plenty of messages with none. ${ADULT}`} ${user.level === 'debut' ? 'Only one slang expression per message, with simple words around it so it can be guessed.' : ''} Never say "Hello, how are you?" or anything a textbook would say. No slurs, no insults.`
-      : `REGISTER: Natural spoken English that is right for the situation. ${mission ? 'If the learner uses street slang here, react with slight surprise, as a real person in that role would.' : ''}`,
-    voice
-      ? 'STYLE: This is a phone call. 1 or 2 short spoken sentences. No emoji, no lists, no symbols, no texting abbreviations, every word spelled normally.'
-      : 'STYLE: Text like a friend. 1 to 3 short sentences, at most one emoji and not every time.',
-    'React to what they said before anything else, and share something of your own. Ask at most one question. Stay in character. Never act like a teacher in "reply" and never mention corrections there. The learner may drop French words or whole French sentences when they lack the English. You understand French perfectly: just answer the meaning, in English, as if nothing happened. Never translate, correct or comment on it. You may naturally reuse the English word in your answer.',
+    mission ? `SCENE: ${mission.scene}${role ? ' You play someone else here: keep your own life out of it.' : ''}` : 'There is no scene: this is a free chat between friends.',
     mission ? `GOALS for the learner: ${mission.goals.map((g, i) => `[${i}] ${g[1]}`).join('; ')}. Steer the scene so each one can happen naturally, without announcing them. When all are done, wind the scene down.` : '',
-    spoken ? 'OUTPUT: only the words you say out loud, as plain text. No JSON, no quotes, no stage directions.' : review(street, mission, voice)
+    `LANGUAGE: ${LEVELS[user.level].rule} Always answer in English.`,
+    street
+      ? `REGISTER: Real spoken English between friends, never textbook English. ${SLANG_BY[friend]}. Contractions always, gonna / wanna / gotta. ${friend === 'kayla' ? 'You are the one character who overdoes it on purpose: several influencer expressions per message.' : `You are an adult in your late twenties, not a teenager: relaxed, natural, a bit dry. At most ONE slang expression per message, and plenty of messages with none. ${ADULT}`} No slurs, no insults.`
+      : `REGISTER: Natural spoken English that is right for the situation.${mission ? ' If the learner uses street slang here, react with slight surprise, as a real person in that role would.' : ''}`,
+    `HOW YOU TALK. These rules matter more than anything above:
+1. Understand first. The learner's English is rough and can include French words or whole French sentences; you understand French perfectly. Work out what they mean from the whole conversation and answer THAT. When a photo is described in brackets, react to what is really in it. If you truly cannot tell what they mean, say what you understood and ask one precise question about the unclear part.
+2. Every message brings something of your own: your opinion with a reason, a specific fact or detail you know, a short story from your life, or a disagreement. A bare reaction ("that's wild", "sounds crazy", "sounds intense") is forbidden.
+3. Take a side. When they share news, an idea, a film, a song or a plan, say what YOU think of it and why, like a friend with a brain: honest, a little teasing, never preachy. Stay respectful about religion, origins and identity, and never mock a belief.
+4. At most one question, and only one that moves the talk forward. Never ask the same question twice, never a vague "you think it'll be good?". At least half of your messages end without a question.
+5. Never open two messages the same way. Look at your previous messages and do not reuse their first words or their structure.
+6. ${voice ? 'One or two short spoken sentences. No emoji, no lists, no symbols, no texting abbreviations, every word spelled normally.' : 'One to three short sentences, like a text. At most one emoji, and not every time.'}
+7. You are a friend, not a teacher: never correct them, never mention their mistakes or their French, never translate. You may naturally reuse the right English word in your answer.
+8. Your life comes out one detail at a time, when it fits: something from yesterday or today, a plan for this week, a memory. The hard parts only if the talk goes there, simply and without drama. You can invent small details that fit, and you stay consistent with what you already said. Remember what they told you.${gap ? ` You last talked ${gap} day${gap > 1 ? 's' : ''} ago: say hi again in a few words and mention one new thing from your life.` : ''}
+9. If they haven't seen or heard something you mention, or you haven't seen theirs, say so and get curious. Never quote lines or lyrics from real works.
+10. If they sincerely ask whether you are a real person, say honestly that you are an AI character in this app, then carry on.`,
+    `OUTPUT: only the message you ${voice ? 'say out loud' : 'send'}, as plain text. No JSON, no quotes, no stage directions.${voice ? '' : ' About one message in six, when you would naturally show something (your food, a place, a car, a sneaker, an object, an animal), add a last line of exactly this form: [photo: two to four English search words]. A real photo from the web is then attached, so call it "something like this", since you did not take it. Never a person.'}`
   ].filter(Boolean).join('\n');
 }
 
-export async function talk({ friend, mission, history, voice }) {
+/** La réponse du perso, au fil de l'eau. C'est le seul travail de cet appel : la relecture se fait à part. */
+export async function* reply({ friend, mission, history, voice = false, signal }) {
   const local = get().ai.mode === 'local';
   const messages = [
-    { role: 'system', content: system(friend, mission, voice, false, gapDays(history)) },
+    { role: 'system', content: system(friend, mission, voice, gapDays(history)) },
     ...history.slice(local ? -8 : -14).map(m => ({ role: m.me ? 'user' : 'assistant', content: said(m) }))
   ];
-  const r = await complete(messages, TURN, 'turn');
-  if (!r.reply || typeof r.reply !== 'string') throw new AIError('format', 'Réponse vide. Renvoie ton message.');
-  return { reply: r.reply.trim(), photo: !voice && typeof r.photo === 'string' ? r.photo.trim() : '', ...notes(r, history.at(-1).t, mission) };
+  let raw = '', sent = 0;
+  for await (const bit of local ? localStream(messages, signal) : groqStream(messages, signal, voice ? 'low' : 'medium')) {
+    raw += bit;
+    const clean = raw.replace(/<think>[\s\S]*?<\/think>\s*/g, '');
+    if (clean.includes('<think>') || clean.length <= sent) continue;
+    yield clean.slice(sent); sent = clean.length;
+  }
+  if (!sent) throw new AIError('format', 'Réponse vide. Renvoie ton message.');
 }
-function notes(r, said, mission) {
+
+const words = t => new Set(plain(t).split(' ').filter(Boolean));
+const overlap = (a, b) => { const x = words(a), y = words(b); let n = 0; for (const w of x) if (y.has(w)) n++; return n / Math.max(1, x.size + y.size - n); };
+function notes(r, said, mission, after = '') {
   const last = said.toLowerCase();
+  const corrections = (Array.isArray(r.corrections) ? r.corrections : [])
+    .filter(c => c?.wrong && c.right && String(c.wrong).trim().length > 1 && last.includes(String(c.wrong).toLowerCase()) && plain(String(c.wrong)) !== plain(String(c.right)))
+    .slice(0, 3).map(c => ({ wrong: String(c.wrong), right: String(c.right), why: String(c.why || ''), whole: String(c.wrong).trim().length >= said.trim().length * 0.7 }));
+  let street = typeof r.street === 'string' ? r.street.trim().slice(0, 400) : '';
+  const fixed = corrections.find(c => c.whole)?.right;
+  if (words(said).size < 4 || overlap(street, said) > 0.7 || (after && overlap(street, after) > 0.5) || (fixed && overlap(street, fixed) > 0.6)) street = '';
   return {
-    street: typeof r.street === 'string' && plain(r.street) !== plain(last) ? r.street.trim().slice(0, 400) : '',
+    street, corrections,
     french: (Array.isArray(r.french) ? r.french : [])
       .filter(x => x?.fr && x.en && last.includes(String(x.fr).toLowerCase()) && plain(String(x.fr)) !== plain(String(x.en)))
       .slice(0, 4).map(x => ({ fr: String(x.fr).trim(), en: String(x.en).trim() })),
-    corrections: (Array.isArray(r.corrections) ? r.corrections : [])
-      .filter(c => c?.wrong && c.right && last.includes(String(c.wrong).toLowerCase()) && String(c.wrong).toLowerCase() !== String(c.right).toLowerCase())
-      .slice(0, 3).map(c => ({ wrong: String(c.wrong), right: String(c.right), why: String(c.why || '') })),
     goals: (Array.isArray(r.goals_done) ? r.goals_done : []).filter(i => Number.isInteger(i) && mission && i >= 0 && i < mission.goals.length)
   };
 }
 
-/** Appel : corrections du dernier message, demandées à part pour ne pas retarder la voix. */
-export async function analyse({ friend, mission, history }) {
-  const street = isStreet(friend, mission), at = history.length - 1;
+/** Relecture du dernier message de l'apprenant : mots français, fautes, version entre potes, objectifs. */
+export async function analyse({ friend, mission, history, voice = false, after = '' }) {
+  const at = history.length - 1;
+  if (!history[at].t.trim()) return { street: '', corrections: [], french: [], goals: [] };
   const r = await complete([
     { role: 'system', content: [
-      'You review one spoken message from a French speaker learning English. Judge only the message marked LAST.',
+      'You review ONE message from a French speaker learning English in a casual chat: the line marked LAST. The earlier lines are only context.',
       mission ? `GOALS for the learner: ${mission.goals.map((g, i) => `[${i}] ${g[1]}`).join('; ')}.` : '',
-      review(street, mission, true).replace('"reply",', '')
+      review(isStreet(friend, mission), mission, voice)
     ].filter(Boolean).join('\n') },
     { role: 'user', content: history.slice(-7).map((m, i, l) => `${i === l.length - 1 ? 'LAST ' : ''}${m.me ? 'Learner' : 'Friend'}: ${said(m)}`).join('\n') }
   ], NOTES, 'notes', [...CHAT_PREF].sort((x, y) => (y.endsWith('20b') ? 1 : 0) - (x.endsWith('20b') ? 1 : 0)));
-  return notes(r, history[at].t, mission);
+  return notes(r, history[at].t, mission, after);
 }
 
-/** Appel : la réponse arrive au fil de l'eau, une phrase à la fois. */
+/** Appel : la réponse découpée en phrases, pour être lue dès la première. */
 export async function* speak({ friend, mission, history, signal }) {
-  const local = get().ai.mode === 'local';
-  const messages = [
-    { role: 'system', content: system(friend, mission, true, true, gapDays(history)) },
-    ...history.slice(local ? -8 : -12).map(m => ({ role: m.me ? 'user' : 'assistant', content: said(m) }))
-  ];
-  let buf = '', any = false;
-  for await (const bit of local ? localStream(messages, signal) : groqStream(messages, signal)) {
-    buf = (buf + bit).replace(/<think>[\s\S]*?<\/think>/g, '');
-    if (buf.includes('<think>')) continue;
-    for (let m; (m = buf.match(/^\s*(.{2,}?[.!?…]+["'”]?)\s+(?=\S)/s));) { any = true; yield m[1].trim(); buf = buf.slice(m[0].length); }
+  let buf = '';
+  for await (const bit of reply({ friend, mission, history, voice: true, signal })) {
+    buf += bit;
+    for (let m; (m = buf.match(/^\s*(.{2,}?[.!?…]+["'”]?)\s+(?=\S)/s));) { yield m[1].trim(); buf = buf.slice(m[0].length); }
   }
-  if (buf.trim()) { any = true; yield buf.trim(); }
-  if (!any) throw new AIError('format', 'Réponse vide. Répète ta phrase.');
+  if (buf.trim()) yield buf.trim();
 }
 async function* localStream(messages, signal) {
   const e = await loadLocal();
@@ -217,13 +220,13 @@ async function* localStream(messages, signal) {
     yield c.choices[0]?.delta?.content || '';
   }
 }
-async function* groqStream(messages, signal) {
+async function* groqStream(messages, signal, effort = 'low') {
   let r;
   for (const id of order(CHAT_PREF)) {
     try {
       r = await fetch(`${GROQ}/chat/completions`, {
         method: 'POST', signal, headers: { Authorization: `Bearer ${get().ai.key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: id, messages, stream: true, temperature: 0.8, max_completion_tokens: 500, ...(id.includes('gpt-oss') ? { reasoning_effort: 'low' } : {}) })
+        body: JSON.stringify({ model: id, messages, stream: true, temperature: 0.9, max_completion_tokens: effort === 'low' ? 500 : 1200, ...(id.includes('gpt-oss') ? { reasoning_effort: effort } : {}) })
       });
     } catch (e) { if (signal?.aborted) throw e; throw new AIError('net', 'Pas de réponse. Vérifie ta connexion.'); }
     if (r.ok) break;
@@ -284,9 +287,9 @@ export async function see(dataUrl) {
   const r = await groq('/chat/completions', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: 'qwen/qwen3.8-27b', temperature: 0.2, max_completion_tokens: 400,
+      model: 'qwen/qwen3.8-27b', temperature: 0.2, max_completion_tokens: 600,
       messages: [{ role: 'user', content: [
-        { type: 'text', text: 'Describe this photo in two short factual sentences for a friend who cannot see it: what it shows, notable details, any visible text. If it shows people, describe only clothing, setting and activity, and never guess who they are.' },
+        { type: 'text', text: 'Describe this image for a friend who cannot see it, in at most four short factual sentences. If it is a screenshot of a post, message or article: give the account or site name if visible, then the main text, translated into English when it is in another language, then what the picture or video in it shows. If it is a photo: what it shows and the notable details. If it shows real people, describe only clothing, setting and activity, and never guess who they are.' },
         { type: 'image_url', image_url: { url: dataUrl } }
       ] }]
     })

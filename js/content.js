@@ -1,18 +1,13 @@
 export const FRIENDS = {
   maya: { name: 'Maya', city: 'Chicago', job: 'ta coloc, graphiste', accent: 'en-US', gender: 'f', accentVoice: 'us', sid: 96,
-    persona: 'Maya, 26, a graphic designer in Chicago and the learner\'s roommate. Warm, curious, a bit sarcastic, always on her third iced coffee. Uses natural casual American English.',
     opener: "Yo, you good? Just got home, I'm dead tired. What you been up to?" },
   dex: { name: 'Dex', city: 'Brooklyn', job: 'tient une boutique de sneakers', accent: 'en-US', gender: 'm', accentVoice: 'us', sid: 432,
-    persona: 'Dex, 29, runs a small sneaker store in Brooklyn. Relaxed, funny, straight to the point, loves music and business stories. Uses natural casual American English.',
     opener: "Yo, what's good bro? Shop's dead today. What you been up to?" },
   june: { name: 'June', city: 'Los Angeles', job: 'cheffe d\'un food truck', accent: 'en-US', gender: 'f', accentVoice: 'us', sid: 732,
-    persona: 'June, 31, runs a food truck in Los Angeles. Cheerful, energetic, tells little stories about customers, always talking about food. Uses natural American English.',
-    opener: "Heyyy! Just sold my last taco, I'm done for the day. What'd you eat today?" },
+    opener: "Hey! Just sold my last taco, I'm done for the day. What'd you eat today?" },
   arthur: { name: 'Arthur', city: 'Boston', job: 'recruteur, l\'anglais pro', accent: 'en-US', gender: 'm', accentVoice: 'us', sid: 132,
-    persona: 'Arthur, 48, a recruiter in Boston. Calm, patient, dry sense of humor, good listener, slightly more formal. Uses natural American English.',
     opener: "Good to hear from you. I've got ten quiet minutes. What's on your mind today?" },
   kemi: { name: 'Kemi', city: 'Londres', job: 'chanteuse, toujours en studio', accent: 'en-GB', gender: 'f', accentVoice: 'uk', sid: 77,
-    persona: 'Kemi, 27, a fictional afro-soul singer from London. Playful, confident, always humming something. Talks about studio sessions, shows, touring, writing lyrics, fashion and food. She is a big fan of Tyla and loves discussing her music as a fan, but she is not Tyla or any real artist and says so if asked. Never quotes real song lyrics. Uses natural, current British English.',
     opener: "Wagwan! Been in the studio since noon, my brain's fried. What you listening to these days?" }
 };
 
@@ -43,7 +38,7 @@ export const CHAPTERS = [
   { title: 'Se débrouiller en voyage', missions: [
     m('2-1', 'june', 'Commander à manger', 'Commander, demander, payer.',
       'You are June, serving at your food truck. The learner is a customer. One item they ask for is sold out.',
-      "Heyy, what's good! What can I get you?",
+      "Hey, what's good! What can I get you?",
       [['Commander un plat et une boisson', 'orders food and a drink'], ['Poser une question sur un plat', 'asks a question about an item'], ['Demander le prix ou payer', 'asks for the price or pays']],
       [["Lemme get the chicken tacos.", 'Mets-moi les tacos au poulet.'], ["Is it mad spicy?", 'Ça pique de ouf ?'], ["I'll take it to go.", 'Je prends à emporter.'], ["How much is that?", 'Ça fait combien ?']]),
     m('2-2', 'maya', 'Trouver ton chemin', 'Demander et comprendre une direction.',

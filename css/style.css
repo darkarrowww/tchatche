@@ -198,3 +198,6 @@ fieldset { border: 0; padding: 0; display: grid; gap: 10px; } legend { padding: 
 .mot p { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: .95rem; } .mot span { display: block; color: var(--soft); font-size: .87rem; } .mot .icon { width: 42px; height: 42px; }
 .subs .mot { justify-self: center; max-width: 100%; min-width: 210px; }
 .compose textarea::placeholder { font-size: .93rem; }
+
+a.who { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; color: inherit; text-decoration: none; }
+.bar a.who { gap: 8px; }

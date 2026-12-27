@@ -3,10 +3,12 @@ import * as AI from './ai.js';
 import * as V from './voice.js';
 import { FRIENDS, CHAPTERS, MISSIONS, LEVELS, getMission } from './content.js';
 import { clipFor } from './clips.js';
+import { LIVES, lifeNow } from './lives.js';
 import { SLANG, slangOfDay } from './slang.js';
 import { $, $$, esc, icon, avatar, toast, goalsList, fixes, missing } from './ui.js';
 
 const app = $('#app');
+let prefill = '';
 const go = h => { location.hash = h; };
 let leave = null;
 
@@ -39,7 +41,7 @@ async function turn(c) {
   const ch = S.chat(c.id), me = ch.msgs.at(-1);
   const r = await AI.talk({ friend: c.friend, mission: c.mission, history: ch.msgs });
   const won = applyNotes(c, me, r);
-  ch.msgs.push({ t: r.reply });
+  ch.msgs.push({ t: r.reply, at: Date.now() });
   trim(ch); S.today().msgs++;
   if (!S.save()) toast('Mémoire du navigateur pleine : la suite ne sera pas gardée.');
   return { ...r, won };
@@ -90,8 +92,8 @@ const views = {
   },
 
   friends() {
-    page('friends', `${head('Parler')}<p class="soft">Pas de sujet imposé. Choisis quelqu'un, écris ou appelle.</p>
-      <ul class="rows">${Object.entries(FRIENDS).map(([id, f]) => `<li class="row">${avatar(id)}<div class="g"><h3>${f.name}</h3><p>${f.city}, ${esc(f.job)}</p></div>
+    page('friends', `${head('Parler')}<p class="soft">Pas de sujet imposé. Choisis quelqu'un, écris ou appelle. Appuie sur un prénom pour voir sa vie.</p>
+      <ul class="rows">${Object.entries(FRIENDS).map(([id, f]) => `<li class="row"><a class="who" href="#profil/${id}" aria-label="Profil de ${f.name}">${avatar(id)}<div class="g"><h3>${f.name}</h3><p>${f.city}, ${esc(f.job)}</p></div></a>
         <div class="pair"><a class="icon" href="#chat/${id}" aria-label="Écrire à ${f.name}">${icon('talk')}</a><a class="icon" href="#call/${id}" aria-label="Appeler ${f.name}">${icon('phone')}</a></div></li>`).join('')}</ul>`);
   },
 
@@ -124,6 +126,22 @@ const views = {
       ${words.length ? `<section><h2>Les mots qui te manquaient</h2><p class="soft">Ils sont dans ton carnet.</p>${missing(words, c.friend)}</section>` : ''}
       <section><h2>À retenir</h2>${bad.length ? `<ul class="phr">${bad.flatMap(m => m.fix).slice(-20).reverse().map(x => `<li><div><b lang="en"><s class="soft" style="font-weight:400">${esc(x.wrong)}</s> <span class="hl" style="font-size:1em">${esc(x.right)}</span></b><span>${esc(x.why)}</span></div>${speakBtn(x.right, c.friend)}</li>`).join('')}</ul>` : '<p class="soft">Aucune correction pour l\'instant.</p>'}</section>
       <div class="actions two"><a class="btn" href="#mission/${nx.id}">Mission suivante</a><a class="btn alt" href="#today">Retour à l'accueil</a></div>`);
+  },
+
+  profil(id) {
+    const f = FRIENDS[id], L = LIVES[id]; if (!f) return go('friends');
+    const n = lifeNow(id), who = f.gender === 'f' ? 'Elle' : 'Il';
+    page('', `${head(f.name, 'friends')}
+      <div class="scene">${avatar(id)}<div><h2>${L.age} ans, ${f.city}</h2><p class="soft">${esc(f.job[0].toUpperCase() + f.job.slice(1))}</p></div></div>
+      <div class="actions two"><a class="btn" href="#chat/${id}">${icon('talk')}Écrire</a><a class="btn alt" href="#call/${id}">${icon('phone')}Appeler</a></div>
+      <section><h2>Son histoire</h2><p style="margin-top:8px">${esc(L.histoire)}</p></section>
+      <section><h2>En ce moment</h2><p style="margin-top:8px">${esc(L.moment)}</p></section>
+      <section><h2>Sa semaine</h2><p class="soft small">Chez ${f.gender === 'f' ? 'elle' : 'lui'}, on est ${n.part === 'morning' ? 'le matin' : n.part === 'afternoon' ? 'l\'après-midi' : n.part === 'evening' ? 'le soir' : 'en pleine nuit'}. Demande-lui comment ça s'est passé, et ce qui est prévu demain.</p>
+        <ul class="phr">${[['Hier', n.yesterday], ['Aujourd\'hui', n.today]].map(([k, v]) => `<li><div><span>${k}</span><b lang="en" style="font-weight:400">${esc(v[0].toUpperCase() + v.slice(1))}</b></div></li>`).join('')}</ul></section>
+      <section><h2>${who} kiffe</h2><p style="margin-top:8px">${esc(L.aime)}</p></section>
+      <section><h2>${who} supporte pas</h2><p style="margin-top:8px">${esc(L.deteste)}</p></section>
+      <section><h2>Pour lancer la discussion</h2><div class="ideas" style="padding:10px 0 0">${L.sujets.map(([en, fr]) => `<button type="button" data-ask="${esc(en)}"><b lang="en">${esc(en)}</b><span>${esc(fr)}</span></button>`).join('')}</div></section>`);
+    $$('[data-ask]').forEach(b => b.onclick = () => { prefill = b.dataset.ask; go(`chat/${id}`); });
   },
 
   slang() {
@@ -185,7 +203,7 @@ const views = {
     const c = ctxOf(id); if (!c) return go('friends');
     const ch = begin(c), m = c.mission;
     let busy = false, rec = null, alive = true, recording = false;
-    app.innerHTML = `<div class="chat"><header class="bar"><a class="icon" href="#${m ? `mission/${id}` : 'friends'}" aria-label="Retour">${icon('back')}</a>${avatar(c.friend)}<div class="g"><h2 style="font-size:1.1rem">${c.f.name}</h2><p>${m ? esc(m.title) : c.f.city}</p></div><a class="icon" href="#recap/${id}" aria-label="Mes corrections">${icon('text')}</a><a class="icon" href="#call/${id}" aria-label="Appeler ${c.f.name}">${icon('phone')}</a></header>
+    app.innerHTML = `<div class="chat"><header class="bar"><a class="icon" href="#${m ? `mission/${id}` : 'friends'}" aria-label="Retour">${icon('back')}</a><a class="who" href="#profil/${c.friend}" aria-label="Profil de ${c.f.name}">${avatar(c.friend)}<div class="g"><h2 style="font-size:1.1rem">${c.f.name}</h2><p>${m ? esc(m.title) : c.f.city}</p></div></a><a class="icon" href="#recap/${id}" aria-label="Mes corrections">${icon('text')}</a><a class="icon" href="#call/${id}" aria-label="Appeler ${c.f.name}">${icon('phone')}</a></header>
       ${m ? '<details class="goalbar"><summary></summary><div id="gl"></div></details>' : ''}
       <div class="log" id="log" role="log" aria-live="polite" tabindex="0" aria-label="Conversation"></div><div class="ideas" id="ideas" hidden></div>
       <form class="compose" id="f"><button type="button" class="icon" id="help" aria-label="Je suis bloqué, donne-moi des idées">${icon('help')}</button><textarea id="t" rows="1" lang="en" placeholder="Écris ton message" aria-label="Ton message" autocapitalize="sentences"></textarea><button type="button" class="icon" id="mic" aria-label="Dicter un message">${icon('mic')}</button><button class="icon send" aria-label="Envoyer">${icon('send')}</button></form></div>`;
@@ -230,11 +248,12 @@ const views = {
     const send = text => {
       text = text.trim(); if (!text || busy) return;
       if (!AI.ready()) return go('connect');
-      if (ch.msgs.at(-1).me) ch.msgs.at(-1).t += '\n' + text; else ch.msgs.push({ me: true, t: text });
+      if (ch.msgs.at(-1).me) ch.msgs.at(-1).t += '\n' + text; else ch.msgs.push({ me: true, t: text, at: Date.now() });
       S.save(); ta.value = ''; size(); ask();
     };
     const size = () => { ta.style.height = 'auto'; ta.style.height = Math.min(130, ta.scrollHeight + 2) + 'px'; };
     ta.oninput = size;
+    if (prefill) { ta.value = prefill; prefill = ''; setTimeout(size); }
     ta.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); send(ta.value); } };
     $('#f').onsubmit = e => { e.preventDefault(); send(ta.value); };
     mic.onclick = async () => {
@@ -332,8 +351,8 @@ const views = {
       phase: look,
       level: l => root.style.setProperty('--lv', l),
       heard: t => { mine = t; said = ''; paint(); },
-      reply: (t, signal) => AI.speak({ friend: c.friend, mission: m, history: [...ch.msgs, { me: true, t }], signal }),
-      commit: t => { mine = ''; ch.msgs.push({ me: true, t }); draft = { t: '' }; ch.msgs.push(draft); review(ch.msgs.length - 2); },
+      reply: (t, signal) => AI.speak({ friend: c.friend, mission: m, history: [...ch.msgs, { me: true, t, at: Date.now() }], signal }),
+      commit: t => { mine = ''; ch.msgs.push({ me: true, t, at: Date.now() }); draft = { t: '', at: Date.now() }; ch.msgs.push(draft); review(ch.msgs.length - 2); },
       line: (s, part) => { said = (said + ' ' + part).trim(); if (draft) { draft.t = said; S.save(); } paint(); },
       finished: () => { draft = null; trim(ch); S.save(); },
       error: e => { mine = ''; toast(e.message); paint(); }
@@ -466,7 +485,7 @@ function route() {
   if (!Object.hasOwn(views, name)) return go('today');
   views[name](arg);
   if (name !== 'chat') scrollTo(0, 0);
-  document.title = `${{ today: 'Aujourd\'hui', friends: 'Parler', program: 'Programme', notebook: 'Carnet', slang: 'Argot', settings: 'Réglages', connect: 'Brancher l\'IA' }[name] || (getMission(arg)?.title ?? FRIENDS[arg]?.name ?? 'Tchatche')} · Tchatche`;
+  document.title = `${{ today: 'Aujourd\'hui', friends: 'Parler', program: 'Programme', notebook: 'Carnet', slang: 'Argot', profil: FRIENDS[arg]?.name, settings: 'Réglages', connect: 'Brancher l\'IA' }[name] || (getMission(arg)?.title ?? FRIENDS[arg]?.name ?? 'Tchatche')} · Tchatche`;
 }
 const seen = 'IntersectionObserver' in window && new IntersectionObserver(list => list.forEach(x => { if (x.isIntersecting) { seen.unobserve(x.target); if (clipFor(x.target.dataset.say)) V.warm(x.target.dataset.say, x.target.dataset.who); } }));
 if (seen) new MutationObserver(() => $$('[data-say]:not([data-seen])').forEach(b => { b.dataset.seen = 1; seen.observe(b); })).observe(app, { childList: true, subtree: true });

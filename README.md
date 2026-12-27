@@ -10,9 +10,10 @@ Apprendre l'anglais en parlant : par message ou au téléphone, avec des personn
 - Une séance par jour : réviser, écrire, appeler.
 - 24 missions en 6 chapitres, avec 3 objectifs à réussir dans chacune.
 - Chaque personnage a une histoire, des goûts et un emploi du temps qui avance jour après jour.
-- Discussion libre avec Maya, Dex, June, Arthur et Kemi.
+- Discussion libre avec Maya, Dex, June, Arthur, Kemi et Kayla.
 - Tes fautes sont surlignées dans tes messages, avec la bonne version et une explication en français.
 - S'il te manque un mot, dis-le en français : une note te donne l'anglais, à l'écrit comme en appel.
+- Photos : les personnages envoient de vraies photos libres de droits (Wikimedia Commons, Openverse), et tu peux leur envoyer les tiennes.
 - Un carnet d'expressions à répétition espacée.
 
 ## Les IA utilisées

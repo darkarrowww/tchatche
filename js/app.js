@@ -4,6 +4,7 @@ import * as V from './voice.js';
 import { FRIENDS, CHAPTERS, MISSIONS, LEVELS, getMission } from './content.js';
 import { clipFor } from './clips.js';
 import { LIVES, lifeNow } from './lives.js';
+import { findPhoto, shrink } from './photos.js';
 import { SLANG, slangOfDay } from './slang.js';
 import { $, $$, esc, icon, avatar, toast, goalsList, fixes, missing } from './ui.js';
 
@@ -41,10 +42,12 @@ async function turn(c) {
   const ch = S.chat(c.id), me = ch.msgs.at(-1);
   const r = await AI.talk({ friend: c.friend, mission: c.mission, history: ch.msgs });
   const won = applyNotes(c, me, r);
-  ch.msgs.push({ t: r.reply, at: Date.now() });
+  const mine = { t: r.reply, at: Date.now() };
+  ch.msgs.push(mine);
+  const pic = r.photo ? findPhoto(r.photo).then(img => { if (img) { mine.img = img; S.save(); } return img; }) : null;
   trim(ch); S.today().msgs++;
   if (!S.save()) toast('Mémoire du navigateur pleine : la suite ne sera pas gardée.');
-  return { ...r, won };
+  return { ...r, won, pic };
 }
 
 /* Thème */
@@ -134,6 +137,7 @@ const views = {
     page('', `${head(f.name, 'friends')}
       <div class="scene">${avatar(id)}<div><h2>${L.age} ans, ${f.city}</h2><p class="soft">${esc(f.job[0].toUpperCase() + f.job.slice(1))}</p></div></div>
       <div class="actions two"><a class="btn" href="#chat/${id}">${icon('talk')}Écrire</a><a class="btn alt" href="#call/${id}">${icon('phone')}Appeler</a></div>
+      ${L.note ? `<p class="soft">${esc(L.note)}</p>` : ''}
       <section><h2>Son histoire</h2><p style="margin-top:8px">${esc(L.histoire)}</p></section>
       <section><h2>En ce moment</h2><p style="margin-top:8px">${esc(L.moment)}</p></section>
       <section><h2>Sa semaine</h2><p class="soft small">Chez ${f.gender === 'f' ? 'elle' : 'lui'}, on est ${n.part === 'morning' ? 'le matin' : n.part === 'afternoon' ? 'l\'après-midi' : n.part === 'evening' ? 'le soir' : 'en pleine nuit'}. Demande-lui comment ça s'est passé, et ce qui est prévu demain.</p>
@@ -210,8 +214,8 @@ const views = {
     let busy = false, rec = null, alive = true, recording = false;
     app.innerHTML = `<div class="chat"><header class="bar"><a class="icon" href="#${m ? `mission/${id}` : 'friends'}" aria-label="Retour">${icon('back')}</a><a class="who" href="#profil/${c.friend}" aria-label="Profil de ${c.f.name}">${avatar(c.friend)}<div class="g"><h2 style="font-size:1.1rem">${c.f.name}</h2><p>${m ? esc(m.title) : c.f.city}</p></div></a><a class="icon" href="#recap/${id}" aria-label="Mes corrections">${icon('text')}</a><a class="icon" href="#call/${id}" aria-label="Appeler ${c.f.name}">${icon('phone')}</a></header>
       ${m ? '<details class="goalbar"><summary></summary><div id="gl"></div></details>' : ''}
-      <div class="log" id="log" role="log" aria-live="polite" tabindex="0" aria-label="Conversation"></div><div class="ideas" id="ideas" hidden></div>
-      <form class="compose" id="f"><button type="button" class="icon" id="help" aria-label="Je suis bloqué, donne-moi des idées">${icon('help')}</button><textarea id="t" rows="1" lang="en" placeholder="Écris ton message" aria-label="Ton message" autocapitalize="sentences"></textarea><button type="button" class="icon" id="mic" aria-label="Dicter un message">${icon('mic')}</button><button class="icon send" aria-label="Envoyer">${icon('send')}</button></form></div>`;
+      <div class="log" id="log" role="log" aria-live="polite" tabindex="0" aria-label="Conversation"></div><div class="ideas" id="ideas" hidden></div><div class="attach" id="attach" hidden></div>
+      <form class="compose" id="f"><button type="button" class="icon" id="pic" aria-label="Envoyer une photo">${icon('image')}</button><input type="file" id="file" accept="image/*" hidden><button type="button" class="icon" id="help" aria-label="Je suis bloqué, donne-moi des idées">${icon('help')}</button><textarea id="t" rows="1" lang="en" placeholder="Écris ton message" aria-label="Ton message" autocapitalize="sentences"></textarea><button type="button" class="icon" id="mic" aria-label="Dicter un message">${icon('mic')}</button><button class="icon send" aria-label="Envoyer">${icon('send')}</button></form></div>`;
     const log = $('#log'), ta = $('#t'), mic = $('#mic');
     const goals = () => {
       if (!m) return;
@@ -227,8 +231,8 @@ const views = {
       return h;
     };
     const bubble = (x, i) => x.me
-      ? `<div class="msg me"><div class="bub" lang="en">${marked(x)}</div>${missing(x.fr, c.friend)}${x.fix ? (x.fix.length ? fixes(x.fix) : x.fr?.length ? '' : '<p class="fine">Rien à corriger</p>') : ''}${x.alt ? `<div class="alt"><span>Entre potes</span><b lang="en">${esc(x.alt)}</b><button class="icon" data-say="${esc(x.alt)}" data-who="${c.friend}" aria-label="Écouter la version entre potes">${icon('ear')}</button></div>` : ''}</div>`
-      : `<div class="msg"><div class="bub" lang="en">${esc(x.t)}</div><div class="tools"><button data-say="${esc(x.t)}" data-who="${c.friend}">${icon('ear')}Écouter</button><button data-tr="${i}">${icon('lang')}Traduire</button></div></div>`;
+      ? `<div class="msg me">${x.pic ? `<img class="shot" src="${x.pic}" alt="Ta photo${x.seen ? ' : ' + esc(x.seen) : ''}">` : ''}${x.t ? `<div class="bub" lang="en">${marked(x)}</div>` : ''}${missing(x.fr, c.friend)}${x.fix ? (x.fix.length ? fixes(x.fix) : x.fr?.length || !x.t ? '' : '<p class="fine">Rien à corriger</p>') : ''}${x.alt ? `<div class="alt"><span>Entre potes</span><b lang="en">${esc(x.alt)}</b><button class="icon" data-say="${esc(x.alt)}" data-who="${c.friend}" aria-label="Écouter la version entre potes">${icon('ear')}</button></div>` : ''}</div>`
+      : `<div class="msg"><div class="bub" lang="en">${esc(x.t)}</div>${x.img ? `<figure class="pic"><a href="${esc(x.img.page)}" target="_blank" rel="noopener"><img src="${esc(x.img.src)}" alt="Photo du web : ${esc(x.img.q)}" loading="lazy"></a><figcaption>Photo du web${x.img.by ? ` · ${esc(x.img.by)}` : ''}${x.img.lic ? ` · ${esc(x.img.lic)}` : ''}</figcaption></figure>` : ''}<div class="tools"><button data-say="${esc(x.t)}" data-who="${c.friend}">${icon('ear')}Écouter</button><button data-tr="${i}">${icon('lang')}Traduire</button></div></div>`;
     const draw = extra => {
       log.innerHTML = ch.msgs.map(bubble).join('') + (extra || '')
         + (ch.won ? `<div class="end"><h3>Mission réussie</h3><p class="soft">Les 4 expressions clés sont dans ton carnet. Tu peux continuer à discuter ou passer à la suite.</p><a class="btn" href="#recap/${id}">Voir mon bilan</a></div>` : '');
@@ -244,15 +248,38 @@ const views = {
         const r = await turn(c);
         if (!alive) return;
         draw(); V.warm(r.reply, c.friend); if (r.won) toast('Mission réussie');
+        r.pic?.then(img => img && alive && draw());
       } catch (e) {
         if (!alive) return;
         draw(`<div class="err" role="alert"><p>${esc(e.message)}</p><button class="link" id="retry">Réessayer</button>${['key', 'model', 'gpu'].includes(e.kind) ? '<br><a class="link" href="#connect">Ouvrir le branchement</a>' : ''}</div>`);
         $('#retry').onclick = ask;
       } finally { busy = false; }
     };
-    const send = text => {
-      text = text.trim(); if (!text || busy) return;
+    let shot = null;
+    const attach = $('#attach');
+    const showShot = () => {
+      attach.hidden = !shot;
+      attach.innerHTML = shot ? `<img src="${shot.thumb}" alt="Photo à envoyer"><span class="soft small">Ajoute un mot en anglais si tu veux</span><button type="button" class="icon" id="drop" aria-label="Retirer la photo">${icon('bin')}</button>` : '';
+      if (shot) $('#drop').onclick = () => { shot = null; showShot(); };
+    };
+    $('#pic').onclick = () => { if (!AI.ready()) return go('connect'); if (S.get().ai.mode !== 'groq') return toast('Les photos demandent le branchement Groq.'); $('#file').click(); };
+    $('#file').onchange = async e => {
+      const file = e.target.files[0]; e.target.value = '';
+      if (!file) return;
+      try { shot = await shrink(file); showShot(); ta.focus(); } catch { toast('Cette image ne s\'ouvre pas. Essaie une photo JPEG ou PNG.'); }
+    };
+    const send = async text => {
+      text = text.trim(); if ((!text && !shot) || busy) return;
       if (!AI.ready()) return go('connect');
+      if (shot) {
+        const mine = { me: true, t: text, pic: shot.thumb, at: Date.now() }, big = shot.big;
+        ch.msgs.push(mine); shot = null; showShot(); ta.value = ''; size(); S.save();
+        busy = true; draw('<div class="msg"><div class="bub wait" role="img" aria-label="Regarde la photo"><i></i><i></i><i></i></div></div>');
+        try { mine.seen = await AI.see(big); S.save(); }
+        catch (e) { ch.msgs.pop(); S.save(); busy = false; if (alive) { draw(); toast(e.message); } return; }
+        busy = false; if (!alive) return;
+        return ask();
+      }
       if (ch.msgs.at(-1).me) ch.msgs.at(-1).t += '\n' + text; else ch.msgs.push({ me: true, t: text, at: Date.now() });
       S.save(); ta.value = ''; size(); ask();
     };
@@ -391,7 +418,7 @@ const views = {
       <section class="sect"><h2>Avec Groq</h2><p class="soft">Conseillé, surtout sur téléphone. Rapide, gratuit dans une limite quotidienne. Modèles GPT-OSS et Whisper.</p>
         <ol class="how"><li>Ouvre <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> et crée un compte.</li><li>Appuie sur « Create API Key » et copie la clé.</li><li>Colle-la ici.</li></ol>
         <form id="k"><label class="field"><span>Ta clé Groq</span><input type="password" name="key" autocomplete="off" spellcheck="false" placeholder="gsk_" value="${esc(s.ai.key)}" required></label><button class="btn wide" style="margin-top:12px">Tester et brancher</button></form>
-        <p class="note" id="kn" role="status"></p><p class="soft small">La clé reste dans ce navigateur. Tes messages et ta voix partent chez Groq pour être traités.</p></section>
+        <p class="note" id="kn" role="status"></p><p class="soft small">La clé reste dans ce navigateur. Tes messages, ta voix et les photos que tu envoies partent chez Groq pour être traités.</p></section>
       <section class="sect"><h2>Dans ton navigateur</h2><p class="soft">Sans compte, et rien ne quitte ton appareil. Il faut un ordinateur avec une carte graphique correcte et plus d'un gigaoctet à télécharger la première fois. Corrections moins fines. En test.</p>
         <button class="btn alt wide" id="loc">Charger l'IA locale</button><div class="meter" id="lm" hidden><i style="transform:scaleX(0)"></i></div><p class="note" id="ln" role="status"></p></section>`);
     $('#k').onsubmit = async e => {

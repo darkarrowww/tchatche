@@ -8,7 +8,9 @@ export const FRIENDS = {
   arthur: { name: 'Arthur', city: 'Boston', job: 'recruteur, l\'anglais pro', accent: 'en-US', gender: 'm', accentVoice: 'us', sid: 132,
     opener: "Good to hear from you. I've got ten quiet minutes. What's on your mind today?" },
   kemi: { name: 'Kemi', city: 'Londres', job: 'chanteuse, toujours en studio', accent: 'en-GB', gender: 'f', accentVoice: 'uk', sid: 77,
-    opener: "Wagwan! Been in the studio since noon, my brain's fried. What you listening to these days?" }
+    opener: "Wagwan! Been in the studio since noon, my brain's fried. What you listening to these days?" },
+  kayla: { name: 'Kayla', city: 'Miami', job: 'influenceuse, enfin presque', accent: 'en-US', gender: 'f', accentVoice: 'us', sid: 720,
+    opener: "Oh my God, hi! Okay wait, I literally just got back from pilates. What's your sign?" }
 };
 
 const m = (id, friend, title, why, scene, opener, goals, phrases) => ({ id, friend, title, why, scene, opener, goals, phrases });

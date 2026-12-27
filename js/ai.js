@@ -111,6 +111,7 @@ const NOTES = obj({
 });
 const TURN = obj({
   reply: str,
+  photo: str,
   street: str,
   french: arr(obj({ fr: str, en: str })),
   corrections: arr(obj({ wrong: str, right: str, why: str })),
@@ -122,9 +123,11 @@ const SLANG_BY = {
   maya: 'Chicago youth English: yo, bro, girl, for real, lowkey, bet, "I\'m dead", "that\'s wild", "you good?"',
   kemi: 'London youth English, kept light and easy to follow: at most one London word per message (innit, peak, safe, wagwan), otherwise slang understood everywhere (bro, fire, vibe, "it slaps")',
   dex: 'New York youth English: yo, bro, bet, deadass, no cap, lowkey, "what\'s good", "I got you", mad (= very)',
+  kayla: 'Influencer English, exaggerated: "literally", "like", "I\'m obsessed", "bestie", "it\'s giving", "no because", "that\'s so random", and in text stretched words ("omggg", "sooo")',
   june: 'LA youth English: y\'all, lowkey, fire, for real, bet, "I\'m dead", "say less", vibe'
 };
-const review = (street, mission, voice) => `OUTPUT: only JSON {"reply","street","french","corrections","goals_done"}.
+const review = (street, mission, voice) => `OUTPUT: only JSON {"reply","photo","street","french","corrections","goals_done"}.
+"photo": usually "". About one message in five, when you would naturally show something from your life or the topic (your food, a place, a car, a sneaker, an object, an animal), give a 2 to 4 word English search query: a real photo from the web will be attached under your message. Mention it in "reply" as "something like this", since it is a web photo and not one you took. Never a person, never a named real individual.
 "french": every French word or phrase in the learner's LAST message, [] if there is none. "fr" = the exact French words copied from the message, grouped as the phrase the learner was missing. "en" = how to say it in this sentence, natural${street ? ' for young people' : ''}. A whole French sentence is one item. Skip fillers (euh, ben) and asides like "comment on dit", names, and words English also uses (café, cliché). Also include a French word wrongly anglicised, like "fatigued" for tired.
 "corrections": other real mistakes in the learner's LAST message only, never about the French words, 3 at most, most useful first, [] if it is fine. Ignore capitals, punctuation, typos of one letter${voice ? ', spelling (it was transcribed from speech)' : ''} and casual texting style. "wrong" = the exact words copied from the message, as short as possible. "right" = the natural English for those words. ${street ? 'Slang, dropped words and casual grammar ("you good?", "I ain\'t", "gonna", "what you doing") are CORRECT here: never turn them into formal English. "right" must be what a native in their twenties would really say.' : 'If a slang word does not fit this situation, you may correct it and say why.'} "why" = one short simple sentence IN FRENCH, using "tu".
 "street": ${street ? 'the learner\'s whole last message rewritten the way a young native would say it to a friend, same meaning, same length, French parts put into English, the way an adult in their twenties talks, no stretched letters. Use "" if it already sounds like that.' : 'always "".'}
@@ -142,10 +145,10 @@ function system(friend, mission, voice, spoken = false, gap = 0) {
     mission ? `SCENE: ${mission.scene}` : 'There is no scene: this is a free chat between friends. Follow the learner\'s topics.',
     `LANGUAGE: ${LEVELS[user.level].rule} Always reply in English.`,
     street
-      ? `REGISTER: The learner wants the English that young people really speak with friends, never textbook English. ${SLANG_BY[friend]}. Always use contractions and gonna / wanna / gotta. You are an adult in your late twenties, not a teenager: relaxed, natural, a bit dry. At most ONE slang expression per message, and plenty of messages with none. ${ADULT} ${user.level === 'debut' ? 'Only one slang expression per message, with simple words around it so it can be guessed.' : ''} Never say "Hello, how are you?" or anything a textbook would say. No slurs, no insults.`
+      ? `REGISTER: The learner wants the English that young people really speak with friends, never textbook English. ${SLANG_BY[friend]}. Always use contractions and gonna / wanna / gotta. ${friend === 'kayla' ? 'You are the one character who overdoes it on purpose: several influencer expressions per message.' : `You are an adult in your late twenties, not a teenager: relaxed, natural, a bit dry. At most ONE slang expression per message, and plenty of messages with none. ${ADULT}`} ${user.level === 'debut' ? 'Only one slang expression per message, with simple words around it so it can be guessed.' : ''} Never say "Hello, how are you?" or anything a textbook would say. No slurs, no insults.`
       : `REGISTER: Natural spoken English that is right for the situation. ${mission ? 'If the learner uses street slang here, react with slight surprise, as a real person in that role would.' : ''}`,
     voice
-      ? 'STYLE: This is a phone call. 1 or 2 short spoken sentences. No emoji, no lists, no symbols, no texting abbreviations.'
+      ? 'STYLE: This is a phone call. 1 or 2 short spoken sentences. No emoji, no lists, no symbols, no texting abbreviations, every word spelled normally.'
       : 'STYLE: Text like a friend. 1 to 3 short sentences, at most one emoji and not every time.',
     'React to what they said before anything else, and share something of your own. Ask at most one question. Stay in character. Never act like a teacher in "reply" and never mention corrections there. The learner may drop French words or whole French sentences when they lack the English. You understand French perfectly: just answer the meaning, in English, as if nothing happened. Never translate, correct or comment on it. You may naturally reuse the English word in your answer.',
     mission ? `GOALS for the learner: ${mission.goals.map((g, i) => `[${i}] ${g[1]}`).join('; ')}. Steer the scene so each one can happen naturally, without announcing them. When all are done, wind the scene down.` : '',
@@ -157,11 +160,11 @@ export async function talk({ friend, mission, history, voice }) {
   const local = get().ai.mode === 'local';
   const messages = [
     { role: 'system', content: system(friend, mission, voice, false, gapDays(history)) },
-    ...history.slice(local ? -8 : -14).map(m => ({ role: m.me ? 'user' : 'assistant', content: m.t }))
+    ...history.slice(local ? -8 : -14).map(m => ({ role: m.me ? 'user' : 'assistant', content: said(m) }))
   ];
   const r = await complete(messages, TURN, 'turn');
   if (!r.reply || typeof r.reply !== 'string') throw new AIError('format', 'Réponse vide. Renvoie ton message.');
-  return { reply: r.reply.trim(), ...notes(r, history.at(-1).t, mission) };
+  return { reply: r.reply.trim(), photo: !voice && typeof r.photo === 'string' ? r.photo.trim() : '', ...notes(r, history.at(-1).t, mission) };
 }
 function notes(r, said, mission) {
   const last = said.toLowerCase();
@@ -186,7 +189,7 @@ export async function analyse({ friend, mission, history }) {
       mission ? `GOALS for the learner: ${mission.goals.map((g, i) => `[${i}] ${g[1]}`).join('; ')}.` : '',
       review(street, mission, true).replace('"reply",', '')
     ].filter(Boolean).join('\n') },
-    { role: 'user', content: history.slice(-7).map((m, i, l) => `${i === l.length - 1 ? 'LAST ' : ''}${m.me ? 'Learner' : 'Friend'}: ${m.t}`).join('\n') }
+    { role: 'user', content: history.slice(-7).map((m, i, l) => `${i === l.length - 1 ? 'LAST ' : ''}${m.me ? 'Learner' : 'Friend'}: ${said(m)}`).join('\n') }
   ], NOTES, 'notes', [...CHAT_PREF].sort((x, y) => (y.endsWith('20b') ? 1 : 0) - (x.endsWith('20b') ? 1 : 0)));
   return notes(r, history[at].t, mission);
 }
@@ -196,7 +199,7 @@ export async function* speak({ friend, mission, history, signal }) {
   const local = get().ai.mode === 'local';
   const messages = [
     { role: 'system', content: system(friend, mission, true, true, gapDays(history)) },
-    ...history.slice(local ? -8 : -12).map(m => ({ role: m.me ? 'user' : 'assistant', content: m.t }))
+    ...history.slice(local ? -8 : -12).map(m => ({ role: m.me ? 'user' : 'assistant', content: said(m) }))
   ];
   let buf = '', any = false;
   for await (const bit of local ? localStream(messages, signal) : groqStream(messages, signal)) {
@@ -242,8 +245,9 @@ async function* groqStream(messages, signal) {
 }
 
 const plain = t => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const said = m => (m.seen ? `[The learner sent you a photo. What it shows: ${m.seen}] ` : '') + m.t;
 const gapDays = h => { const last = h.at(-1)?.at, prev = h.slice(0, -1).reverse().find(m => m.at)?.at; return last && prev ? Math.min(30, Math.floor((last - prev) / 864e5 + 0.25)) : 0; };
-const lines = h => h.slice(-10).map(m => `${m.me ? 'Learner' : 'Friend'}: ${m.t}`).join('\n');
+const lines = h => h.slice(-10).map(m => `${m.me ? 'Learner' : 'Friend'}: ${said(m)}`).join('\n');
 
 export async function ideas({ friend, mission, history }) {
   const r = await complete([
@@ -272,6 +276,24 @@ Only JSON {"fr":"...","words":[{"en":"...","fr":"..."}]}.` },
     { role: 'user', content: text }
   ], obj({ fr: str, words: arr(obj({ en: str, fr: str })) }), 'translation');
   return { v: 2, fr: String(r.fr || ''), words: (r.words || []).filter(w => w.en && w.fr).slice(0, 3) };
+}
+
+/** Décrit une photo envoyée par l'utilisateur, pour que le perso puisse y réagir. */
+export async function see(dataUrl) {
+  if (get().ai.mode !== 'groq') throw new AIError('model', 'Les photos demandent le branchement Groq.');
+  const r = await groq('/chat/completions', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: 'qwen/qwen3.8-27b', temperature: 0.2, max_completion_tokens: 400,
+      messages: [{ role: 'user', content: [
+        { type: 'text', text: 'Describe this photo in two short factual sentences for a friend who cannot see it: what it shows, notable details, any visible text. If it shows people, describe only clothing, setting and activity, and never guess who they are.' },
+        { type: 'image_url', image_url: { url: dataUrl } }
+      ] }]
+    })
+  });
+  const out = String(r.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim().slice(0, 500);
+  if (!out) throw new AIError('format', 'Je n\'ai pas réussi à voir la photo. Renvoie-la.');
+  return out;
 }
 
 export async function transcribe(blob, signal) {

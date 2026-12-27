@@ -138,9 +138,13 @@ const views = {
       <section><h2>En ce moment</h2><p style="margin-top:8px">${esc(L.moment)}</p></section>
       <section><h2>Sa semaine</h2><p class="soft small">Chez ${f.gender === 'f' ? 'elle' : 'lui'}, on est ${n.part === 'morning' ? 'le matin' : n.part === 'afternoon' ? 'l\'après-midi' : n.part === 'evening' ? 'le soir' : 'en pleine nuit'}. Demande-lui comment ça s'est passé, et ce qui est prévu demain.</p>
         <ul class="phr">${[['Hier', n.yesterday], ['Aujourd\'hui', n.today]].map(([k, v]) => `<li><div><span>${k}</span><b lang="en" style="font-weight:400">${esc(v[0].toUpperCase() + v.slice(1))}</b></div></li>`).join('')}</ul></section>
+      <section><h2>Séries, films, livres</h2><p style="margin-top:8px">${esc(L.culture)}</p></section>
       <section><h2>Côté animés</h2><p style="margin-top:8px">${esc(L.animes)}</p></section>
       <section><h2>${who} kiffe</h2><p style="margin-top:8px">${esc(L.aime)}</p></section>
       <section><h2>${who} supporte pas</h2><p style="margin-top:8px">${esc(L.deteste)}</p></section>
+      <section><h2>Les voitures</h2><p style="margin-top:8px">${esc(L.voitures)}</p></section>
+      <section><h2>Ce qui ${f.gender === 'f' ? 'l\'a marquée' : 'l\'a marqué'}</h2><p style="margin-top:8px">${esc(L.marque)}</p></section>
+      <section><h2>Son rêve</h2><p style="margin-top:8px">${esc(L.reve)}</p></section>
       <section><h2>Pour lancer la discussion</h2><div class="ideas" style="padding:10px 0 0">${L.sujets.map(([en, fr]) => `<button type="button" data-ask="${esc(en)}"><b lang="en">${esc(en)}</b><span>${esc(fr)}</span></button>`).join('')}</div></section>`);
     $$('[data-ask]').forEach(b => b.onclick = () => { prefill = b.dataset.ask; go(`chat/${id}`); });
   },

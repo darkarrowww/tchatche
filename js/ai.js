@@ -170,7 +170,7 @@ export async function* reply({ friend, mission, history, voice = false, signal }
   if (!sent) throw new AIError('format', 'Réponse vide. Renvoie ton message.');
 }
 
-const words = t => new Set(plain(t).split(' ').filter(Boolean));
+const words = t => new Set(plain(t.replace(/['’]/g, '').replace(/(.)\1+/g, '$1')).split(' ').filter(Boolean));
 const overlap = (a, b) => { const x = words(a), y = words(b); let n = 0; for (const w of x) if (y.has(w)) n++; return n / Math.max(1, x.size + y.size - n); };
 function notes(r, said, mission, after = '') {
   const last = said.toLowerCase();

@@ -153,8 +153,9 @@ nav.tabs a[aria-current] { color: var(--accent); font-weight: 700; }
 @keyframes talk { from { transform: scale(1.04) } to { transform: scale(1.15) } }
 .state { font-family: var(--display); font-weight: 700; font-size: 1.15rem; min-height: 1.6em; }
 .subs { flex: 1; width: 100%; padding: 10px 0; display: grid; align-content: start; gap: 10px; min-height: 120px; }
-.subs .them { font-size: 1.12rem; } .subs .you { color: var(--soft); } .subs .fix { text-align: center; margin: 0; }
-.keys { display: flex; justify-content: center; align-items: center; gap: 20px; }
+.subs .them { font-size: 1.12rem; } .subs .you, .subs .tr { color: var(--soft); } .subs .fix { text-align: center; margin: 0; }
+.keys { display: flex; justify-content: center; align-items: center; gap: 14px; }
+.key.fr { font-family: var(--display); font-weight: 700; }
 .key { width: 62px; height: 62px; border-radius: 50%; background: var(--sheet); border: 1px solid var(--line); display: grid; place-items: center; }
 .key[aria-pressed=true] { background: var(--pen-wash); }
 .key.talk { width: 84px; height: 84px; background: var(--pen); color: var(--on-pen); border: 0; } .key.talk svg { width: 32px; height: 32px; }

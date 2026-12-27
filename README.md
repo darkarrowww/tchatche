@@ -14,6 +14,7 @@ Apprendre l'anglais en parlant : par message ou au téléphone, avec des personn
 - Tes fautes sont surlignées dans tes messages, avec la bonne version et une explication en français.
 - S'il te manque un mot, dis-le en français : une note te donne l'anglais, à l'écrit comme en appel.
 - Photos : les personnages envoient de vraies photos libres de droits (Wikimedia Commons, Openverse), et tu peux leur envoyer les tiennes.
+- En appel, les personnages te laissent chercher tes mots, reposent leur question plus simplement si tu bloques, et rebondissent sur ta réponse. Le bouton FR affiche la traduction de ce qu'ils disent.
 - Un carnet d'expressions à répétition espacée.
 
 ## Les IA utilisées

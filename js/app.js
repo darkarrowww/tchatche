@@ -1,10 +1,12 @@
 import * as S from './store.js';
 import * as AI from './ai.js';
 import * as V from './voice.js';
-import { FRIENDS, CHAPTERS, MISSIONS, LEVELS, getMission } from './content.js';
+import { FRIENDS, CHAPTERS, MISSIONS, LEVELS, PRO, getMission } from './content.js';
 import { clipFor } from './clips.js';
 import { LIVES, lifeNow } from './lives.js';
 import { findPhoto, shrink } from './photos.js';
+import { lastQuestion, pending } from './turns.js';
+import { written, restLine, spare } from './scripts.js';
 import { SLANG, slangOfDay } from './slang.js';
 import { $, $$, esc, icon, avatar, toast, goalsList, fixes, missing } from './ui.js';
 
@@ -350,22 +352,24 @@ const views = {
     const c = ctxOf(id); if (!c) return go('friends');
     if (!AI.ready()) return go('connect');
     const ch = begin(c), m = c.mission, set = S.get().voice;
-    let alive = true, call = null, t0 = 0, counted = 0, ticker, said = '', mine = '', draft = null;
+    let alive = true, call = null, t0 = 0, counted = 0, ticker, said = '', mine = '', draft = null, turn = 0, shown = 0, full = null, fr = null;
     app.innerHTML = `<main class="call" data-s="idle"><div class="who"><h1>${c.f.name}</h1><p id="time">${m ? esc(m.title) : c.f.city}</p></div><div id="cg">${m ? goalsList(m.goals, ch.goals) : ''}</div>
       <div class="face"><div class="halo"></div>${avatar(c.friend)}</div><p class="state" id="st" role="status">Prêt ?</p><div class="subs" id="subs"></div>
-      <div class="keys"><button class="key" id="sub" aria-label="Sous-titres" aria-pressed="${set.subtitles}">${icon('text')}</button><button class="key talk" id="go" aria-label="Démarrer l'appel">${icon('phone')}</button><button class="key hang" id="hang" aria-label="Raccrocher">${icon('hang')}</button></div></main>`;
+      <div class="keys"><button class="key" id="sub" aria-label="Sous-titres" aria-pressed="${set.subtitles}">${icon('text')}</button><button class="key fr" id="fr" lang="fr" aria-label="Traduction en français" aria-pressed="${set.french}">FR</button><button class="key talk" id="go" aria-label="Démarrer l'appel">${icon('phone')}</button><button class="key hang" id="hang" aria-label="Raccrocher">${icon('hang')}</button></div></main>`;
     const root = $('.call'), st = $('#st'), subs = $('#subs'), btn = $('#go');
-    const LOOK = { idle: ['En pause. Appuie pour reprendre', 'mic', 'Reprendre'], listen: ['Je t\'écoute', 'mic', 'Parle, je t\'écoute'], hear: ['Je t\'écoute', 'send', 'J\'ai fini de parler'], think: ['Hmm', 'mic', 'Patiente'], speak: [`${c.f.name} parle`, 'stop', `Couper ${c.f.name}`] };
+    const LOOK = { idle: ['En pause. Appuie pour reprendre', 'mic', 'Reprendre'], listen: ['Je t\'écoute', 'mic', 'Parle, je t\'écoute'], hear: ['Je t\'écoute', 'send', 'J\'ai fini de parler'], wait: ['Prends ton temps', 'send', 'J\'ai fini, réponds-moi'], think: ['Hmm', 'mic', 'Patiente'], speak: [`${c.f.name} parle`, 'stop', `Couper ${c.f.name}`] };
     const look = s => {
       if (!alive) return;
-      root.dataset.s = s === 'hear' ? 'listen' : s;
-      if (s !== 'listen' && s !== 'hear') root.style.setProperty('--lv', 0);
+      const open = ['listen', 'hear', 'wait'].includes(s);
+      root.dataset.s = open ? 'listen' : s;
+      if (!open) root.style.setProperty('--lv', 0);
       st.textContent = LOOK[s][0]; btn.innerHTML = icon(LOOK[s][1]); btn.setAttribute('aria-label', LOOK[s][2]);
     };
     const paint = () => {
       const last = [...ch.msgs].reverse().find(q => q.me);
       const you = mine || last?.t || '';
-      subs.innerHTML = call ? `${set.subtitles && you ? `<p class="you" lang="en">${esc(you)}</p>` : ''}${!mine ? missing(last?.fr, c.friend) : ''}${!mine && last?.fix?.length ? fixes(last.fix.slice(0, 1)) : ''}${!mine && last?.alt ? `<p class="small"><span class="soft">Entre potes :</span> <b lang="en">${esc(last.alt)}</b></p>` : ''}${set.subtitles && said ? `<p class="them" lang="en">${esc(said)}</p>` : ''}`
+      const them = `${set.subtitles && said ? `<p class="them" lang="en">${esc(said)}</p>` : ''}${set.french && said && fr?.id === shown ? `<p class="tr">${esc(fr.t)}</p>` : ''}`;
+      subs.innerHTML = call ? `${mine ? them : ''}${set.subtitles && you ? `<p class="you" lang="en">${esc(you)}</p>` : ''}${!mine ? missing(last?.fr, c.friend) : ''}${!mine && last?.fix?.length ? fixes(last.fix.slice(0, 1)) : ''}${!mine && last?.alt ? `<p class="small"><span class="soft">Entre potes :</span> <b lang="en">${esc(last.alt)}</b></p>` : ''}${mine ? '' : them}`
         : '<p class="soft">Parle normalement, avec des fautes, c\'est le but. S\'il te manque un mot, dis-le en français : la traduction s\'affiche ici. Tu peux aussi lui couper la parole.</p>';
       if (m) $('#cg').innerHTML = goalsList(m.goals, ch.goals);
     };
@@ -384,13 +388,37 @@ const views = {
         paint(); if (won) toast('Mission réussie');
       } catch { /* les corrections manquent, l'appel continue */ }
     };
+    /* Traduction : demandée dès que sa réponse est écrite, donc affichée pendant qu'elle parle encore. */
+    const toFrench = async ({ id, text }) => {
+      if (fr?.id === id && fr.ok !== false) return;
+      const job = fr = { id, t: 'Je traduis' }; paint();
+      try { job.t = await AI.french(text, { friend: c.friend, mission: m }) || 'Traduction indisponible'; }
+      catch { job.t = 'Traduction indisponible'; job.ok = false; }
+      if (alive && fr === job) paint();
+    };
+    const tell = async function* (stream, signal) {
+      const id = ++turn; let text = '';
+      for await (const s of stream) { text = `${text} ${s}`.trim(); yield s; }
+      if (signal?.aborted || !text) return;
+      full = { id, text }; if (set.french) toFrench(full);
+    };
     const hooks = {
       friend: c.friend,
       phase: look,
       level: l => root.style.setProperty('--lv', l),
-      heard: t => { mine = t; said = ''; paint(); },
-      reply: (t, signal) => AI.speak({ friend: c.friend, mission: m, history: [...ch.msgs, { me: true, t, at: Date.now() }], signal }),
-      commit: t => { mine = ''; ch.msgs.push({ me: true, t, at: Date.now() }); draft = { t: '', at: Date.now() }; ch.msgs.push(draft); review(ch.msgs.length - 2); },
+      heard: t => { mine = t; paint(); },
+      asked: () => lastQuestion(pending(ch.msgs)),
+      reply: (t, signal, kind) => tell(AI.speak({ friend: c.friend, mission: m, history: [...ch.msgs, { me: true, t, at: Date.now() }], signal, turn: kind, done: ch.goals }), signal),
+      nudge: (level, t, signal) => tell((async function* () {
+        const asked = pending(ch.msgs);
+        const line = level > 2 ? restLine(ch.msgs.length, c.friend === 'arthur' || PRO.includes(m?.id)) : written(c.friend, m, asked, m ? m.opener : c.f.opener, level);
+        if (line) return yield line;
+        let any = false;
+        try { for await (const s of AI.speak({ friend: c.friend, mission: m, history: ch.msgs, signal, turn: { kind: 'nudge', level, said: t }, done: ch.goals })) { any = true; yield s; } }
+        catch (e) { if (signal.aborted) throw e; if (!any) yield spare(lastQuestion(asked), level); }
+      })(), signal),
+      nudged: () => { mine = ''; said = ''; shown = turn; draft = { t: '', at: Date.now(), nudge: true }; ch.msgs.push(draft); },
+      commit: (t, kind) => { mine = ''; said = ''; shown = turn; ch.msgs.push({ me: true, t, at: Date.now() }); draft = { t: '', at: Date.now() }; ch.msgs.push(draft); if (kind.kind !== 'unfinished') review(ch.msgs.length - 2); },
       line: (s, part) => { said = (said + ' ' + part).trim(); if (draft) { draft.t = said; S.save(); } paint(); },
       finished: () => { draft = null; trim(ch); S.save(); },
       error: e => { mine = ''; toast(e.message); paint(); }
@@ -406,13 +434,16 @@ const views = {
         btn.disabled = false; t0 = Date.now(); ticker = setInterval(clock, 1000);
         const last = ch.msgs.at(-1);
         if (last.me) return call.set('listen');
-        return call.voice([last.t]).catch(() => call?.set('listen'));
+        shown = turn + 1;
+        return call.voice(tell([last.t])).catch(() => call?.set('listen'));
       }
-      if (call.phase === 'hear') call.end();
+      if (call.phase === 'hear') call.end(true);
+      else if (call.phase === 'wait') call.send();
       else if (call.phase === 'speak') { call.cancel(); draft = null; call.set('listen'); }
       else if (call.phase === 'idle') { V.unlock(); call.set('listen'); }
     };
     $('#sub').onclick = e => { set.subtitles = !set.subtitles; S.save(); e.currentTarget.setAttribute('aria-pressed', set.subtitles); paint(); };
+    $('#fr').onclick = e => { set.french = !set.french; S.save(); e.currentTarget.setAttribute('aria-pressed', set.french); if (set.french && full?.id === shown) toFrench(full); paint(); };
     $('#hang').onclick = () => go(call && ch.msgs.some(x => x.me) ? `recap/${id}` : m ? `mission/${id}` : 'friends');
     paint(); V.loadVoice(c.friend).catch(() => {});
     leave = () => { clock(); alive = false; clearInterval(ticker); call?.close(); if (ch.msgs.at(-1) && !ch.msgs.at(-1).t) ch.msgs.pop(); };

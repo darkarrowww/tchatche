@@ -2,6 +2,7 @@ import { get } from './store.js';
 import { FRIENDS } from './content.js';
 import { transcribe as groqSTT, AIError } from './ai.js';
 import { clipFor } from './clips.js';
+import { judge, holdFor, silenceFor, pauseFor } from './turns.js';
 
 /* ---------- Contexte audio ---------- */
 let ctx = null, live = 0;
@@ -256,10 +257,11 @@ export function wav(samples, rate) {
 
 /* ---------- Appel ----------
    Le micro reste ouvert tout du long. Quand tu te tais, on envoie. Si tu reprends avant la réponse,
-   on annule et on recolle les deux morceaux. Si tu parles pendant la réponse, elle s'arrête. */
+   on annule et on recolle les deux morceaux. Si tu parles pendant la réponse, elle s'arrête.
+   Si tu hésites, on te laisse du temps (phase « wait »), puis elle repose sa question. */
 export class Call {
-  constructor(on) { this.on = on; this.phase = 'idle'; this.pre = []; this.utter = []; this.talking = false; this.run = 0; this.quiet = 0; this.job = null; }
-  set(phase) { if (!this.dead) { this.phase = phase; this.on.phase(phase); } }
+  constructor(on) { this.on = on; this.phase = 'idle'; this.pre = []; this.utter = []; this.talking = false; this.run = 0; this.quiet = 0; this.spoken = 0; this.job = null; this.idle = 0; this.nudges = 0; this.held = null; }
+  set(phase) { if (!this.dead) { this.phase = phase; this.idle = 0; this.on.phase(phase); } }
   async open() {
     const first = unlock();
     this.stream = await openMic();
@@ -295,44 +297,67 @@ export class Call {
       this.run = p > (over ? 0.8 : 0.5) ? this.run + 1 : 0;
       /* Pour lui couper la parole il faut parler un quart de seconde, sinon un bruit suffirait. */
       if (this.run >= (over ? 8 : 3)) this.begin();
+      else if (!this.run && (this.phase === 'listen' || this.phase === 'wait')) this.still();
       return;
     }
     this.utter.push(frame);
     if (p > 0.35) { this.quiet = 0; this.spoken++; } else this.quiet++;
-    const wait = { debut: 32, moyen: 25, avance: 20 }[get().user.level] || 25;
-    if (get().voice.handsFree && this.quiet >= wait) this.end();
+    if (get().voice.handsFree && this.quiet >= pauseFor(get().user.level)) this.end();
     else if (this.utter.length > 1400) this.end();
   }
+  /** Personne ne parle : elle patiente, puis relance. Le temps se compte en paquets de 32 ms. */
+  still() {
+    const { level } = get().user;
+    const limit = this.phase === 'wait' ? holdFor(this.held.turn, level) : silenceFor(this.nudges, this.on.asked(), level);
+    if (++this.idle * 32 < limit) return;
+    if (this.phase === 'wait') this.send(); else this.work(job => this.nudge('', job));
+  }
+  /** Répond sans attendre davantage à ce qui a déjà été dit. */
+  send() { const h = this.held; if (h) this.work(job => this.respond(h.text, h.turn, job)); }
   begin() {
-    this.talking = true; this.quiet = 0; this.spoken = this.run; this.run = 0;
+    this.talking = true; this.quiet = 0; this.spoken = (this.utter.length ? this.spoken : 0) + this.run; this.run = 0; this.held = null;
     if (this.phase === 'speak') { this.cancel(); this.utter = []; }
     else if (this.phase === 'think') this.cancel();
     this.utter.push(...this.pre); this.pre = [];
     this.set('hear');
   }
   /** Fin de phrase : automatique, ou bouton. */
-  end() {
+  end(byHand = false) {
     if (!this.talking) return;
     this.talking = false;
     if (this.spoken < 5 && this.utter.length < 40) { this.utter = []; return this.set('listen'); }
-    this.answer();
+    this.work(job => this.answer(job, byHand));
   }
   cancel() { this.job?.abort(); this.job = null; this.q?.stop(); this.q = null; }
-  async answer() {
-    const job = this.job = new AbortController(), t0 = performance.now();
-    this.set('think');
-    try {
-      const all = new Float32Array(this.utter.length * 512);
-      this.utter.forEach((f, i) => all.set(f, i * 512));
-      const text = await hear(wav(all, 16000), job.signal);
-      if (job.signal.aborted) return;
-      if (!/[a-z0-9]/i.test(text)) { this.utter = []; this.job = null; return this.set('listen'); }
-      this.on.heard(text);
-      await this.voice(this.on.reply(text, job.signal), job, () => { this.utter = []; this.on.commit(text); this.lag = Math.round(performance.now() - t0); });
-    } catch (e) {
+  /** Un tour de Maya, annulé dès que tu reprends la parole. */
+  async work(task) {
+    const job = this.job = new AbortController();
+    this.held = null; this.set('think');
+    try { await task(job); }
+    catch (e) {
       if (job.signal.aborted || this.dead) return;
       this.cancel(); this.utter = []; this.set('idle'); this.on.error(e);
     }
+  }
+  async answer(job, byHand) {
+    const all = new Float32Array(this.utter.length * 512);
+    this.utter.forEach((f, i) => all.set(f, i * 512));
+    const text = await hear(wav(all, 16000), job.signal);
+    if (job.signal.aborted) return;
+    if (!/[a-z0-9]/i.test(text)) { this.utter = []; this.job = null; return this.set('listen'); }
+    const turn = judge(text, { spoken: this.spoken });
+    this.on.heard(text);
+    if (!byHand && holdFor(turn, get().user.level)) { this.job = null; this.held = { text, turn }; return this.set('wait'); }
+    await this.respond(text, turn, job);
+  }
+  respond(text, turn, job) {
+    if (turn.kind === 'hesitation') return this.nudge(text, job);
+    return this.voice(this.on.reply(text, job.signal, turn), job, () => { this.utter = []; this.nudges = 0; this.on.commit(text, turn); });
+  }
+  /** Elle repose sa question, plus simplement à chaque fois. */
+  nudge(text, job) {
+    const level = Math.min(this.nudges + 1, 3);
+    return this.voice(this.on.nudge(level, text, job.signal), job, () => { this.utter = []; this.nudges++; this.on.nudged(); });
   }
   /** Lit des phrases qui arrivent au fur et à mesure. */
   async voice(stream, job = (this.job = new AbortController()), onStart = () => {}) {

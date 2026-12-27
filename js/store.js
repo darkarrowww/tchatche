@@ -5,7 +5,7 @@ const blank = () => ({
   theme: 'dark',
   user: { name: '', level: 'moyen', tone: 'street', ready: false },
   ai: { mode: 'none', key: '', model: '' },
-  voice: { out: 'auto', v: 3, rate: 0.95, handsFree: true, subtitles: true },
+  voice: { out: 'auto', v: 3, rate: 0.95, handsFree: true, subtitles: true, french: false },
   chats: {}, done: {}, words: [], days: {}
 });
 

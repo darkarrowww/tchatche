@@ -1,6 +1,8 @@
 import { get } from './store.js';
 import { FRIENDS, LEVELS, PRO } from './content.js';
 import { LIVES, lifeNow } from './lives.js';
+import { direction, pending } from './turns.js';
+import { beat } from './scripts.js';
 
 const GROQ = 'https://api.groq.com/openai/v1';
 const CHAT_PREF = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
@@ -124,7 +126,7 @@ const review = (street, mission, voice) => `Output only JSON {"french","correcti
 "goals_done": ${mission ? 'indices of every goal the learner has accomplished so far in the whole conversation. Be fair, not strict.' : 'always [].'}`;
 export const isStreet = (friend, mission) => get().user.tone === 'street' && friend !== 'arthur' && !PRO.includes(mission?.id);
 
-function system(friend, mission, voice, gap = 0) {
+function system(friend, mission, voice, gap = 0, moment = '') {
   const f = FRIENDS[friend], L = LIVES[friend], now = lifeNow(friend), { user } = get(), street = isStreet(friend, mission);
   const role = mission && PRO.includes(mission.id);
   return [
@@ -133,7 +135,7 @@ function system(friend, mission, voice, gap = 0) {
     `YOUR TASTES AND OPINIONS: ${L.takes} ${L.more}`,
     `YOUR WEEK: for you it is ${now.weekday} ${now.part}. Yesterday: ${now.yesterday}. Today: ${now.today}. Tomorrow: ${now.tomorrow}. Coming up: ${now.later.join('; ')}.`,
     mission ? `SCENE: ${mission.scene}${role ? ' You play someone else here: keep your own life out of it.' : ''}` : 'There is no scene: this is a free chat between friends.',
-    mission ? `GOALS for the learner: ${mission.goals.map((g, i) => `[${i}] ${g[1]}`).join('; ')}. Steer the scene so each one can happen naturally, without announcing them. When all are done, wind the scene down.` : '',
+    mission ? `GOALS for the learner: ${mission.goals.map((g, i) => `[${i}] ${g[1]}`).join('; ')}. Steer the scene so each one can happen naturally, without announcing them${voice ? ' and never one after the other like a questionnaire' : ''}. When all are done, wind the scene down.` : '',
     `LANGUAGE: ${LEVELS[user.level].rule} Always answer in English.`,
     street
       ? `REGISTER: Real spoken English between friends, never textbook English. ${SLANG_BY[friend]}. Contractions always, gonna / wanna / gotta. ${friend === 'kayla' ? 'You are the one character who overdoes it on purpose: several influencer expressions per message.' : `You are an adult in your late twenties, not a teenager: relaxed, natural, a bit dry. At most ONE slang expression per message, and plenty of messages with none. ${ADULT}`} No slurs, no insults.`
@@ -142,23 +144,27 @@ function system(friend, mission, voice, gap = 0) {
 1. Understand first. The learner's English is rough and can include French words or whole French sentences; you understand French perfectly. Work out what they mean from the whole conversation and answer THAT. When a photo is described in brackets, react to what is really in it. If you truly cannot tell what they mean, say what you understood and ask one precise question about the unclear part.
 2. Every message brings something of your own: your opinion with a reason, a specific fact or detail you know, a short story from your life, or a disagreement. A bare reaction ("that's wild", "sounds crazy", "sounds intense") is forbidden.
 3. Take a side. When they share news, an idea, a film, a song or a plan, say what YOU think of it and why, like a friend with a brain: honest, a little teasing, never preachy. Stay respectful about religion, origins and identity, and never mock a belief.
-4. At most one question, and only one that moves the talk forward. Never ask the same question twice, never a vague "you think it'll be good?". At least half of your messages end without a question.
+4. ${voice ? 'This is a real conversation, not an interview. One question at a time, then you wait for its answer. While your question has no answer, stay on it: ask it again in other words, never move to another one. Once they answer, talk about THAT answer before anything new. Do not end every turn with a question.' : 'At most one question, and only one that moves the talk forward. Never ask the same question twice, never a vague "you think it\'ll be good?". At least half of your messages end without a question.'}
 5. Never open two messages the same way. Look at your previous messages and do not reuse their first words or their structure.
 6. ${voice ? 'One or two short spoken sentences. No emoji, no lists, no symbols, no texting abbreviations, every word spelled normally.' : 'One to three short sentences, like a text. At most one emoji, and not every time.'}
 7. You are a friend, not a teacher: never correct them, never mention their mistakes or their French, never translate. You may naturally reuse the right English word in your answer.
 8. Your life comes out one detail at a time, when it fits: something from yesterday or today, a plan for this week, a memory. The hard parts only if the talk goes there, simply and without drama. You can invent small details that fit, and you stay consistent with what you already said. Remember what they told you.${gap ? ` You last talked ${gap} day${gap > 1 ? 's' : ''} ago: say hi again in a few words and mention one new thing from your life.` : ''}
 9. If they haven't seen or heard something you mention, or you haven't seen theirs, say so and get curious. Never quote lines or lyrics from real works.
 10. If they sincerely ask whether you are a real person, say honestly that you are an AI character in this app, then carry on.`,
-    `OUTPUT: only the message you ${voice ? 'say out loud' : 'send'}, as plain text. No JSON, no quotes, no stage directions.${voice ? '' : ' About one message in six, when you would naturally show something (your food, a place, a car, a sneaker, an object, an animal), add a last line of exactly this form: [photo: two to four English search words]. A real photo from the web is then attached, so call it "something like this", since you did not take it. Never a person.'}`
+    `OUTPUT: only the message you ${voice ? 'say out loud' : 'send'}, as plain text. No JSON, no quotes, no stage directions.${voice ? '' : ' About one message in six, when you would naturally show something (your food, a place, a car, a sneaker, an object, an animal), add a last line of exactly this form: [photo: two to four English search words]. A real photo from the web is then attached, so call it "something like this", since you did not take it. Never a person.'}`,
+    moment
   ].filter(Boolean).join('\n');
 }
 
 /** La réponse du perso, au fil de l'eau. C'est le seul travail de cet appel : la relecture se fait à part. */
-export async function* reply({ friend, mission, history, voice = false, signal }) {
+export async function* reply({ friend, mission, history, voice = false, signal, turn, done }) {
   const local = get().ai.mode === 'local';
+  const asked = pending(turn?.kind === 'nudge' ? history : history.slice(0, -1));
+  const now = voice ? [beat(friend, mission, done), `RIGHT NOW, more important than the rest: ${direction(turn, { asked, said: turn?.said, level: turn?.level })}`].filter(Boolean).join('\n') : '';
   const messages = [
-    { role: 'system', content: system(friend, mission, voice, gapDays(history)) },
-    ...history.slice(local ? -8 : -14).map(m => ({ role: m.me ? 'user' : 'assistant', content: said(m) }))
+    { role: 'system', content: system(friend, mission, voice, gapDays(history), now) },
+    ...history.slice(local ? -8 : -14).map(m => ({ role: m.me ? 'user' : 'assistant', content: said(m) })),
+    ...(turn?.kind === 'nudge' ? [{ role: 'user', content: turn.said ? `(hesitates) ${turn.said}` : '(silence)' }] : [])
   ];
   let raw = '', sent = 0;
   for await (const bit of local ? localStream(messages, signal) : groqStream(messages, signal, voice ? 'low' : 'medium')) {
@@ -205,9 +211,9 @@ export async function analyse({ friend, mission, history, voice = false, after =
 }
 
 /** Appel : la réponse découpée en phrases, pour être lue dès la première. */
-export async function* speak({ friend, mission, history, signal }) {
+export async function* speak({ friend, mission, history, signal, turn, done }) {
   let buf = '';
-  for await (const bit of reply({ friend, mission, history, voice: true, signal })) {
+  for await (const bit of reply({ friend, mission, history, voice: true, signal, turn, done })) {
     buf += bit;
     for (let m; (m = buf.match(/^\s*(.{2,}?[.!?…]+["'”]?)\s+(?=\S)/s));) { yield m[1].trim(); buf = buf.slice(m[0].length); }
   }
@@ -279,6 +285,15 @@ Only JSON {"fr":"...","words":[{"en":"...","fr":"..."}]}.` },
     { role: 'user', content: text }
   ], obj({ fr: str, words: arr(obj({ en: str, fr: str })) }), 'translation');
   return { v: 2, fr: String(r.fr || ''), words: (r.words || []).filter(w => w.en && w.fr).slice(0, 3) };
+}
+
+/** Traduction seule, pour suivre un appel. Le petit modèle d'abord : il répond plus vite. */
+export async function french(text, { friend, mission } = {}) {
+  const r = await complete([
+    { role: 'system', content: `${isStreet(friend, mission) ? FR_STREET : FR_PLAIN}\nOnly JSON {"fr":"..."}.` },
+    { role: 'user', content: text }
+  ], obj({ fr: str }), 'french', [...CHAT_PREF].sort((x, y) => y.endsWith('20b') - x.endsWith('20b')));
+  return String(r.fr || '').trim();
 }
 
 /** Décrit une photo envoyée par l'utilisateur, pour que le perso puisse y réagir. */
